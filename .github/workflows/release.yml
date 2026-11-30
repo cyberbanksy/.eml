@@ -61,10 +61,12 @@ jobs:
           persist-credentials: false
           submodules: recursive
       - name: Install dist
-        # we specify bash to get pipefail; it guards against the `curl` command
-        # failing. otherwise `sh` won't catch that `curl` returned non-0
+        # The installer is downloaded, checked against a pinned SHA-256, then run.
         shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf -o "$RUNNER_TEMP/dist-installer.sh" https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh
+          echo "b657cf8c04a8b7bc28f39d220f7e6dd11bbd2bdb072c552262bd9ccf597261b5  $RUNNER_TEMP/dist-installer.sh" | sha256sum --check --strict
+          sh "$RUNNER_TEMP/dist-installer.sh"
       - name: Cache dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -133,7 +135,9 @@ jobs:
         if: ${{ matrix.container }}
         run: |
           if ! command -v cargo > /dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/rustup-init.sh" https://raw.githubusercontent.com/rust-lang/rustup/1.29.3/rustup-init.sh
+            echo "d890e2fef6fa991b19cde2e608199bc1dca4e37f41f884edf8849ff693048de6  $RUNNER_TEMP/rustup-init.sh" | sha256sum --check --strict
+            sh "$RUNNER_TEMP/rustup-init.sh" -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
       - name: Install dist
@@ -206,9 +210,11 @@ jobs:
           path: ~/.cargo/bin/
       - run: chmod +x ~/.cargo/bin/dist
       - name: Install cargo-cyclonedx
-        # we specify bash to get pipefail; it guards against the `curl` command
-        # failing. otherwise `sh` won't catch that `curl` return non-0
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-0.5.5/cargo-cyclonedx-installer.sh | sh"
+        # The installer is downloaded, checked against a pinned SHA-256, then run.
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf -o "$RUNNER_TEMP/cyclonedx-installer.sh" https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-0.5.5/cargo-cyclonedx-installer.sh
+          echo "20e61d50e5a3f305061809856e51a8853a880556c1d7b2a8ca723c3f3d81b11c  $RUNNER_TEMP/cyclonedx-installer.sh" | sha256sum --check --strict
+          sh "$RUNNER_TEMP/cyclonedx-installer.sh"
         shell: bash
       # Get all the local artifacts for the global tasks to use (for e.g. checksums)
       - name: Fetch local artifacts
