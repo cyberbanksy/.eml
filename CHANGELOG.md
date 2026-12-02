@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- macOS: the Quick Action now appears in Finder's right-click menu on a Mac whose settings stored its menu flags as text instead of on/off values. macOS ignores text values there, so the action stayed hidden and install never repaired it.
+
 ### Security
 
 - Drop the unmaintained `chrono` crate (RUSTSEC-2026-0543), which lopdf pulled in by default and doteml never used.
