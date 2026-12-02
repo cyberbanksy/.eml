@@ -141,5 +141,5 @@ fn context_menu_flag(entry: &AnyObject) -> Option<bool> {
 pub fn quick_action_enabled(domain: &str) -> Option<bool> {
     let defaults = defaults(domain).ok()?;
     let (ours, _) = status(&defaults);
-    context_menu_flag(&ours?)
+    ours.as_deref().and_then(context_menu_flag)
 }
