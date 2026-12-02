@@ -6,13 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.2.4 - 2026-12-02
+
 ### Fixed
 
 - macOS: the Quick Action now appears in Finder's right-click menu on a Mac whose settings stored its menu flags as text instead of on/off values. macOS ignores text values there, so the action stayed hidden and install never repaired it.
+- Windows: converting from an elevated (administrator) shell no longer fails with "Browser exited on startup", and no longer leaves a headless Chrome and a temporary profile behind after each run.
 
 ### Security
 
+- Release builds check the cargo-dist, cargo-cyclonedx and rustup installers against pinned SHA-256 hashes before running them.
+- The crates.io publish job builds the exact tagged commit.
 - Drop the unmaintained `chrono` crate (RUSTSEC-2026-0543), which lopdf pulled in by default and doteml never used.
+
+### Changed
+
+- Updated clap, sha2, regex and plist.
 
 ## 0.2.3 - 2026-11-09
 
