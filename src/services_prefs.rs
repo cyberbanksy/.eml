@@ -89,7 +89,9 @@ fn write_status(defaults: &NSUserDefaults, status: &NSDictionary<NSString, AnyOb
 pub fn enable_quick_action(domain: &str, force: bool) -> Result<()> {
     let defaults = defaults(domain)?;
     let (ours, status) = status(&defaults);
-    if ours.is_some() && !force {
+    // An entry without a real boolean is no record of a choice (pbs ignores the
+    // strings "1"/"0"), so it is repaired even without `force`.
+    if !force && ours.as_deref().and_then(context_menu_flag).is_some() {
         return Ok(());
     }
     // Keep anything else in an existing entry, such as a keyboard shortcut.
@@ -122,17 +124,22 @@ pub fn remove_quick_action_status(domain: &str) -> Result<()> {
     Ok(())
 }
 
+/// The entry's `presentation_modes.ContextMenu` when it is a real boolean (or
+/// number); `None` when it is missing or of a type pbs ignores, such as a string.
+fn context_menu_flag(entry: &AnyObject) -> Option<bool> {
+    let entry = entry.downcast_ref::<NSDictionary>()?;
+    let modes = entry.objectForKey(&ns(MODES_KEY))?;
+    let flag = modes
+        .downcast_ref::<NSDictionary>()?
+        .objectForKey(&ns(CONTEXT_MENU))?;
+    Some(flag.downcast_ref::<NSNumber>()?.as_bool())
+}
+
 /// Whether the Quick Action is set to appear in Finder's right-click menu;
-/// `None` when the domain has no entry for it.
+/// `None` when the domain has no usable entry for it (none at all, or one whose
+/// flag is not a boolean).
 pub fn quick_action_enabled(domain: &str) -> Option<bool> {
     let defaults = defaults(domain).ok()?;
     let (ours, _) = status(&defaults);
-    let entry = ours?.downcast::<NSDictionary>().ok()?;
-    let on = entry
-        .objectForKey(&ns(MODES_KEY))
-        .and_then(|m| m.downcast::<NSDictionary>().ok())
-        .and_then(|m| m.objectForKey(&ns(CONTEXT_MENU)))
-        .and_then(|v| v.downcast::<NSNumber>().ok())
-        .is_some_and(|v| v.as_bool());
-    Some(on)
+    ours.as_deref().and_then(context_menu_flag)
 }
