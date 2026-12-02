@@ -3,25 +3,25 @@
 class Doteml < Formula
   desc "Convert .eml email files to PDF, PNG, JPG, or HTML"
   homepage "https://github.com/cyberbanksy/.eml"
-  version "0.2.3"
+  version "0.2.4"
   if OS.mac?
     if Hardware::CPU.arm?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.3/doteml-aarch64-apple-darwin.tar.xz"
-      sha256 "2dfeeb2ddff4f2b5602f30b8c337574328a919c8e1f27ed11b10d50efa88dfc8"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.4/doteml-aarch64-apple-darwin.tar.xz"
+      sha256 "245a386e9f1f668de55d46ac1c1be0259d3908677aacca47d75210644d012e0e"
     end
     if Hardware::CPU.intel?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.3/doteml-x86_64-apple-darwin.tar.xz"
-      sha256 "e87af05616074ce2917ec10a8181c5f4eb4be9334b5ce4ba89bd3e8cfdca9d1b"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.4/doteml-x86_64-apple-darwin.tar.xz"
+      sha256 "46520cdd2bac28e7c9fcdb22c2755bc37707a7f1d3995899f2b014ea01770f43"
     end
   end
   if OS.linux?
     if Hardware::CPU.arm?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.3/doteml-aarch64-unknown-linux-gnu.tar.xz"
-      sha256 "4e721931637ddb883ab80ca2f836b14878f928a35adf759b6567221d2e2640b7"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.4/doteml-aarch64-unknown-linux-gnu.tar.xz"
+      sha256 "794b8895def5e928e307ea3e4298e5f0b88c28deba9e9d30a2de4f5d8201fb17"
     end
     if Hardware::CPU.intel?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.3/doteml-x86_64-unknown-linux-gnu.tar.xz"
-      sha256 "a00d099f09680c1f1139a070fde7158295c877d525f68e704d9bd62f2e4a1e6b"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.4/doteml-x86_64-unknown-linux-gnu.tar.xz"
+      sha256 "89811ef35671c1933d73955f9da6aacb2e1857220b565c49c4b7602842e7a03b"
     end
   end
   license "MIT"
