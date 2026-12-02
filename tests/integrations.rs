@@ -250,6 +250,45 @@ fn quick_action_status_respects_an_existing_off_entry_unless_forced() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn quick_action_status_repairs_an_entry_written_as_strings() {
+    use doteml::services_prefs::*;
+    let domain = TestDomain::new();
+    let key = quick_action_key();
+    // What `defaults write` leaves without -bool: pbs ignores these strings, so
+    // Finder hides the action while the entry looks switched on.
+    let out = domain.defaults(&[
+        "write",
+        "NSServicesStatus",
+        &format!(
+            "<dict><key>{key}</key><dict>\
+             <key>enabled_context_menu</key><string>1</string>\
+             <key>presentation_modes</key><dict>\
+             <key>ContextMenu</key><string>1</string>\
+             <key>ServicesMenu</key><string>1</string>\
+             </dict></dict></dict>"
+        ),
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        quick_action_enabled(&domain.0),
+        None,
+        "a string flag is no record of a choice"
+    );
+
+    enable_quick_action(&domain.0, false).unwrap();
+    assert_eq!(quick_action_enabled(&domain.0), Some(true));
+    let entry = domain.status()[&key].as_dictionary().unwrap().clone();
+    let modes = entry["presentation_modes"].as_dictionary().unwrap();
+    assert_eq!(modes["ContextMenu"], plist::Value::Boolean(true));
+    assert_eq!(
+        entry["enabled_context_menu"].as_string(),
+        Some("1"),
+        "other keys in the entry are kept"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn quick_action_status_leaves_other_entries_alone() {
     use doteml::services_prefs::*;
     let domain = TestDomain::new();
