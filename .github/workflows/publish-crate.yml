@@ -1,13 +1,12 @@
 name: Publish crate
 
-# After a release is built, publish the same version to crates.io so
-# `cargo install doteml` works. Uses crates.io trusted publishing (no stored
-# token); a CARGO_REGISTRY_TOKEN secret, if set, is used instead (needed for
-# the very first publish, before trusted publishing can be configured).
+# Publish a release to crates.io so `cargo install doteml` works. The Release
+# workflow starts this once a release is built (its `publish-crate` job); it can
+# also be run by hand with a tag. It is dispatched rather than triggered by
+# `workflow_run`, because crates.io trusted publishing refuses that event. Uses
+# trusted publishing (no stored token); a CARGO_REGISTRY_TOKEN secret, if set, is
+# used instead (needed for the very first publish).
 on:
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
@@ -19,17 +18,13 @@ permissions:
 
 jobs:
   publish:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
       contents: read
       id-token: write # trusted publishing
     env:
-      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      TAG: ${{ inputs.tag }}
     steps:
       # Build the exact commit the release tag points to, pinned by SHA so nothing can
       # move between this check and the build (time-of-check/time-of-use). Only a
@@ -38,21 +33,13 @@ jobs:
       - name: Resolve the release tag to a commit
         id: tag
         env:
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Not a release tag: $TAG"; exit 1
           fi
-          if [ -n "$RUN_REPO" ] && [ "$RUN_REPO" != "$REPO" ]; then
-            echo "::error::Release run came from $RUN_REPO, not $REPO"; exit 1
-          fi
           sha=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha)
-          if [ -n "$RUN_SHA" ] && [ "$sha" != "$RUN_SHA" ]; then
-            echo "::error::Tag $TAG points to $sha, but the release ran on $RUN_SHA"; exit 1
-          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

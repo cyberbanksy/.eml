@@ -400,3 +400,23 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+  # Hand-added (see CONTRIBUTING.md): start publish-crate.yml for this tag. crates.io
+  # trusted publishing refuses runs started by `workflow_run`, so the publish workflow is
+  # dispatched instead; GITHUB_TOKEN may start workflow_dispatch runs.
+  publish-crate:
+    needs:
+      - plan
+      - announce
+    if: ${{ always() && needs.announce.result == 'success' && needs.plan.outputs.publishing == 'true' && !fromJson(needs.plan.outputs.val).announcement_is_prerelease }}
+    runs-on: "ubuntu-22.04"
+    permissions:
+      actions: write # start publish-crate.yml
+    steps:
+      - name: Start the crates.io publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          REF: ${{ github.event.repository.default_branch }}
+        run: gh workflow run publish-crate.yml --repo "$REPO" --ref "$REF" -f tag="$TAG"
