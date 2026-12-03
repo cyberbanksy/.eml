@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.2.6 - 2026-12-03
+
 ### Added
 
 - Firefox backend: `--backend firefox` (or `gecko`) renders PDF, PNG and JPG with Firefox 140+ or another Gecko browser (ESR, Developer Edition, Nightly, LibreWolf) over WebDriver BiDi, with the same blocking of remote content and scripts as the Chrome backend. `DOTEML_FIREFOX` points at a specific browser, and `auto` uses Firefox when no Chrome-family browser is installed.
