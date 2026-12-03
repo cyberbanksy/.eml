@@ -18,7 +18,8 @@ use crate::error::{Error, Result};
 /// Event handler for one session. Returns notifications to send back (method, params).
 pub type Handler = Box<dyn FnMut(&Value) -> Vec<(String, Value)>>;
 
-const MAX_MESSAGE_BYTES: usize = 256 * 1024 * 1024;
+#[cfg(unix)]
+use crate::ws::MAX_MESSAGE_BYTES;
 
 pub struct Browser {
     child: Child,
@@ -89,7 +90,7 @@ enum Transport {
     #[cfg(unix)]
     Pipe(pipe::Pipe),
     #[cfg(not(unix))]
-    Ws(ws::Ws),
+    Ws(crate::ws::Ws),
 }
 
 impl Transport {
@@ -254,64 +255,6 @@ mod pipe {
     }
 }
 
-#[cfg(not(unix))]
-mod ws {
-    use std::net::TcpStream;
-    use std::time::Duration;
-
-    use tungstenite::protocol::WebSocketConfig;
-    use tungstenite::{Message, WebSocket};
-
-    use super::{MAX_MESSAGE_BYTES, cdp_err, closed};
-    use crate::error::Result;
-
-    pub struct Ws(WebSocket<TcpStream>);
-
-    pub fn connect(port: u16, path: &str, timeout: Duration) -> Result<Ws> {
-        let stream = TcpStream::connect(("127.0.0.1", port))?;
-        stream.set_read_timeout(Some(timeout))?;
-        // Screenshots of long emails arrive as one large base64 message; cap, don't disable.
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_MESSAGE_BYTES))
-            .max_frame_size(Some(MAX_MESSAGE_BYTES));
-        let (ws, _) = tungstenite::client::client_with_config(
-            format!("ws://127.0.0.1:{port}{path}"),
-            stream,
-            Some(config),
-        )
-        .map_err(|e| cdp_err(format!("DevTools handshake failed: {e}")))?;
-        Ok(Ws(ws))
-    }
-
-    fn is_timeout(err: &tungstenite::Error) -> bool {
-        matches!(err, tungstenite::Error::Io(e)
-            if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
-    }
-
-    impl Ws {
-        pub fn send(&mut self, text: &str) -> Result<()> {
-            self.0.send(Message::text(text)).map_err(|_| closed())
-        }
-
-        pub fn recv(&mut self, timeout: Duration) -> Result<Option<String>> {
-            self.0.get_ref().set_read_timeout(Some(timeout))?;
-            loop {
-                match self.0.read() {
-                    Ok(Message::Text(text)) => return Ok(Some(text.to_string())),
-                    Ok(Message::Close(_)) => return Err(closed()),
-                    Ok(_) => continue,
-                    Err(e) if is_timeout(&e) => return Ok(None),
-                    Err(_) => return Err(closed()),
-                }
-            }
-        }
-
-        pub fn close(mut self) {
-            let _ = self.0.close(None);
-        }
-    }
-}
-
 impl Browser {
     pub fn launch(executable: &Path, timeout: Duration) -> Result<Browser> {
         let profile = crate::fsutil::private_tempdir("doteml-")?.keep();
@@ -433,7 +376,11 @@ impl Browser {
             },
             self.timeout,
         )?;
-        self.transport = Some(Transport::Ws(ws::connect(port, &path, self.timeout)?));
+        self.transport = Some(Transport::Ws(crate::ws::connect(
+            port,
+            &path,
+            self.timeout,
+        )?));
         Ok(())
     }
 
