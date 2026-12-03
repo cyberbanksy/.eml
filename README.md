@@ -45,7 +45,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/cyberbanksy/.eml/r
 
 **From crates.io** (Rust 1.88+): `cargo install doteml`
 
-Then run `doteml doctor` to confirm a rendering engine was found.
+Then run `doteml doctor` to confirm a rendering engine was found. On macOS that first run also adds the Finder Quick Action: right-click an `.eml` file → **Quick Actions** → **Convert EML to PDF**.
 
 <details>
 <summary>Notes</summary>
