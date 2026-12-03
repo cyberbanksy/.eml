@@ -15,7 +15,7 @@
 
 - **Self-verifying PDFs** — the original `.eml` is embedded inside the PDF with its SHA-256, and `doteml verify` proves the two still match.
 - **Nothing else to install** — a single Rust binary. Renders with the engine your OS already has: WebKit on macOS, Edge on Windows, Chrome/Chromium on Linux.
-- **Private by default** — JavaScript off, redirects stripped, and on the command line remote images and tracking pixels are blocked unless you add `--remote-images`.
+- **Safe to open** — JavaScript off and redirects stripped. Web images load so the PDF looks like the email did in your mail app; add `--no-remote-images` for a PDF that contacts nothing and keeps tracking pixels from firing.
 - **Right-click on every OS** — Finder Quick Action, Windows *Send to*, Linux *Open With*.
 - **Faithful** — real browser engines, so marketing-grade HTML email looks the way it did in your inbox.
 
@@ -62,7 +62,7 @@ doteml message.eml              # -> message.pdf
 doteml -f png message.eml       # -> message.png
 doteml -f jpg -q 70 *.eml       # batch, JPG quality 70
 doteml -f html message.eml      # standalone HTML, images inlined
-doteml --remote-images news.eml # allow remote images (contacts the sender's servers)
+doteml --no-remote-images x.eml # block web images (contacts nothing, no tracking pixels)
 doteml verify message.pdf       # check the PDF against the email embedded in it
 ```
 
@@ -124,7 +124,7 @@ doteml install     # remove with: doteml uninstall
 
 The action runs this binary by its full path, so it works even when `doteml` isn't on Finder's or Explorer's `PATH`.
 
-The right-click action loads the email's web images (it runs `doteml --remote-images`), so the PDF looks the way the email did in your mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml` from the terminal without `--remote-images`. A Quick Action installed by doteml 0.2.4 or earlier is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
+The right-click action loads the email's web images, so the PDF looks the way the email did in your mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml --no-remote-images` from the terminal. A Quick Action installed by doteml 0.2.4 or earlier is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
 
 ## What's preserved
 
@@ -140,7 +140,7 @@ doteml [OPTIONS] <FILES>...
   -f, --format <pdf|png|jpg|html>   Output format [default: pdf]
   -o, --output <PATH>               Output path (single file only)
   -q, --quality <1-100>             JPG quality [default: 85]
-      --remote-images               Load remote images and styles
+      --no-remote-images            Block web images and styles (they load by default)
       --backend <auto|chrome|webkit|firefox> Rendering engine [default: auto]
   -V, --version / -h, --help
 ```

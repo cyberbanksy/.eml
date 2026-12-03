@@ -127,12 +127,12 @@ fn webkit_js_does_not_run() {
 }
 
 #[test]
-fn webkit_blocks_remote_by_default() {
+fn webkit_blocks_remote_on_request() {
     let t = Tracker::start();
     let (d, p) = security_eml(&format!(r#"<img src="{}/pixel.gif"><p>hi</p>"#, t.base));
     webkit()
         .arg(&p)
-        .args(["-f", "png", "-o"])
+        .args(["-f", "png", "--no-remote-images", "-o"])
         .arg(d.path().join("o.png"))
         .assert_logged()
         .success();
@@ -140,12 +140,12 @@ fn webkit_blocks_remote_by_default() {
 }
 
 #[test]
-fn webkit_remote_opt_in() {
+fn webkit_loads_remote_by_default() {
     let t = Tracker::start();
     let (d, p) = security_eml(&format!(r#"<img src="{}/pixel.gif"><p>hi</p>"#, t.base));
     webkit()
         .arg(&p)
-        .args(["-f", "png", "--remote-images", "-o"])
+        .args(["-f", "png", "-o"])
         .arg(d.path().join("o.png"))
         .assert_logged()
         .success();

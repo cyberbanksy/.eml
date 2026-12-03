@@ -19,7 +19,7 @@ prefer to stay anonymous.
 ## Scope
 
 In scope: anything a crafted email can do beyond producing its own rendering, e.g.
-fetching remote content without `--remote-images`, reading local files, running script
+fetching remote content with `--no-remote-images`, reading local files, running script
 in the header frame, spoofing the header block, writing outside the output path, or
 forging a PDF that `doteml verify` accepts.
 

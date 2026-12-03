@@ -293,14 +293,22 @@ fn cli_notes_web_images_left_out() {
     let (d, p) = security_eml(r#"<img src="https://images.example/logo.png"><p>hi</p>"#);
     let out = d.path().join("o.html");
     doteml()
+        .args(["-f", "html", "--no-remote-images", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("--no-remote-images"));
+    doteml()
         .args(["-f", "html", "-o"])
         .arg(&out)
         .arg(&p)
         .assert()
         .success()
-        .stderr(contains("--remote-images"));
+        .stderr(contains("Note:").not());
+    // The old opt-in flag is still accepted, and the last of the two flags wins.
     doteml()
-        .args(["-f", "html", "--remote-images", "-o"])
+        .args(["-f", "html", "--no-remote-images", "--remote-images", "-o"])
         .arg(&out)
         .arg(&p)
         .assert()
