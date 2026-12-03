@@ -10,6 +10,16 @@ All notable changes to this project are documented here. The format follows
 
 - Firefox backend: `--backend firefox` (or `gecko`) renders PDF, PNG and JPG with Firefox 140+ or another Gecko browser (ESR, Developer Edition, Nightly, LibreWolf) over WebDriver BiDi, with the same blocking of remote content and scripts as the Chrome backend. `DOTEML_FIREFOX` points at a specific browser, and `auto` uses Firefox when no Chrome-family browser is installed.
 
+## 0.2.5 - 2026-12-03
+
+### Changed
+
+- The right-click action (macOS Quick Action, Windows Send to, Linux Open With) now loads the email's web images, so the PDF looks the way the email did in your mail app instead of showing empty boxes. Loading them contacts the sender's servers, as a mail app does when it shows images. The command line still blocks them unless you add `--remote-images`. A Quick Action installed by an earlier version is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
+
+### Added
+
+- When the command line leaves out an email's web images, doteml says so and how to include them.
+
 ## 0.2.4 - 2026-12-02
 
 ### Fixed

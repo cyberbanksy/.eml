@@ -15,7 +15,7 @@
 
 - **Self-verifying PDFs** — the original `.eml` is embedded inside the PDF with its SHA-256, and `doteml verify` proves the two still match.
 - **Nothing else to install** — a single Rust binary. Renders with the engine your OS already has: WebKit on macOS, Edge on Windows, Chrome/Chromium on Linux.
-- **Private by default** — JavaScript off, remote images and tracking pixels blocked, redirects stripped.
+- **Private by default** — JavaScript off, redirects stripped, and on the command line remote images and tracking pixels are blocked unless you add `--remote-images`.
 - **Right-click on every OS** — Finder Quick Action, Windows *Send to*, Linux *Open With*.
 - **Faithful** — real browser engines, so marketing-grade HTML email looks the way it did in your inbox.
 
@@ -27,15 +27,13 @@
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/cyberbanksy/.eml/releases/latest/download/doteml-installer.sh | sh
 ```
 
-**Homebrew**
+**Homebrew** (one line: adds the tap, trusts it, installs, and on macOS adds the right-click Quick Action)
 
 ```bash
-brew tap cyberbanksy/eml https://github.com/cyberbanksy/.eml
-brew trust cyberbanksy/eml
-brew install doteml
+brew tap cyberbanksy/eml https://github.com/cyberbanksy/.eml && brew trust cyberbanksy/eml && brew install doteml && doteml doctor
 ```
 
-Homebrew 7 refuses to install from a third-party tap until you trust it, which is what `brew trust` does.
+Homebrew 7 refuses to install from a third-party tap until you trust it, which is what `brew trust` does. To update later: `brew upgrade doteml`.
 
 **Windows** — download the MSI from the [latest release](https://github.com/cyberbanksy/.eml/releases/latest), or:
 
@@ -45,7 +43,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/cyberbanksy/.eml/r
 
 **From crates.io** (Rust 1.88+): `cargo install doteml`
 
-Then run `doteml doctor` to confirm a rendering engine was found.
+Then run `doteml doctor` to confirm a rendering engine was found. On macOS that first run also adds the Finder Quick Action: right-click an `.eml` file → **Quick Actions** → **Convert EML to PDF**.
 
 <details>
 <summary>Notes</summary>
@@ -125,6 +123,8 @@ doteml install     # remove with: doteml uninstall
 | **Linux** | Right-click → Open With → **Convert EML to PDF** |
 
 The action runs this binary by its full path, so it works even when `doteml` isn't on Finder's or Explorer's `PATH`.
+
+The right-click action loads the email's web images (it runs `doteml --remote-images`), so the PDF looks the way the email did in your mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml` from the terminal without `--remote-images`. A Quick Action installed by doteml 0.2.4 or earlier is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
 
 ## What's preserved
 

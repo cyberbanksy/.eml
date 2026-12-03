@@ -57,6 +57,13 @@ static CID_RE: LazyLock<Regex> =
 static META_REFRESH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>"#).unwrap());
 static BASE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<base\b[^>]*>").unwrap());
+/// An attribute or CSS `url()` that points at a web address (`http:`, `https:` or `//host`).
+static REMOTE_REF_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)(?:\b(?:src|srcset|background|poster)\s*=\s*["']?|url\(\s*["']?|@import\s+["'])\s*(?:https?:)?//"#,
+    )
+    .unwrap()
+});
 static MIME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$").unwrap());
 
@@ -188,6 +195,12 @@ pub fn body_document(eml: &ParsedEmail) -> String {
     let body = META_REFRESH_RE.replace_all(&body, "");
     let body = BASE_RE.replace_all(&body, "");
     format!("<style>{BODY_CSS}</style>{body}")
+}
+
+/// Whether the message body loads anything from the web (images, styles, fonts),
+/// which is blocked unless remote content is allowed.
+pub fn has_remote_content(eml: &ParsedEmail) -> bool {
+    REMOTE_REF_RE.is_match(&eml.body_html())
 }
 
 /// A page with doteml's header block and the message body in an isolated,

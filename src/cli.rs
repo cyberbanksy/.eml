@@ -202,14 +202,31 @@ pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
         }
     }
     let mut failed = 0;
+    let mut left_out = 0;
     for f in &c.files {
         match convert(f, c.output.as_deref(), &opts, renderer.as_mut()) {
-            Ok(out) => println!("{} -> {}", f.display(), out.display()),
+            Ok(out) => {
+                println!("{} -> {}", f.display(), out.display());
+                if !c.remote_images && crate::convert::has_remote_content(f) {
+                    left_out += 1;
+                }
+            }
             Err(e) => {
                 failed += 1; // keep going: one bad file shouldn't stop a batch
                 eprintln!("Error: {}: {e}", f.display());
             }
         }
+    }
+    if left_out > 0 {
+        let which = if c.files.len() == 1 {
+            "This email has".to_string()
+        } else {
+            format!("{left_out} of these emails have")
+        };
+        eprintln!(
+            "Note: {which} images on the web, which were not loaded (they can track when you open \
+             an email). Add --remote-images to include them."
+        );
     }
     if failed > 0 {
         ExitCode::FAILURE

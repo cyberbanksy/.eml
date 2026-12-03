@@ -52,6 +52,14 @@ impl Default for ConvertOptions {
     }
 }
 
+/// Whether the `.eml` at `input` refers to remote images or styles, which a
+/// conversion without `allow_remote` leaves out. `false` if it cannot be read.
+pub fn has_remote_content(input: &Path) -> bool {
+    std::fs::metadata(input).is_ok_and(|m| m.len() <= MAX_EML_BYTES)
+        && std::fs::read(input)
+            .is_ok_and(|raw| crate::html::has_remote_content(&parse_eml_bytes(&raw)))
+}
+
 /// Convert one `.eml` file. Pass a shared `renderer` to reuse a browser across files.
 pub fn convert(
     input: &Path,
