@@ -256,6 +256,9 @@ impl Backend for GeckoBackend {
             decode(&data)
         })();
 
+        // Close the tab while the intercept and its handler are still in place, so no
+        // late request slips through unchecked.
+        let _ = b.send("browsingContext.close", json!({"context": context}));
         b.off();
         let _ = b.send(
             "network.removeIntercept",
@@ -264,7 +267,6 @@ impl Backend for GeckoBackend {
         if let Some(id) = subscription["subscription"].as_str() {
             let _ = b.send("session.unsubscribe", json!({"subscriptions": [id]}));
         }
-        let _ = b.send("browsingContext.close", json!({"context": context}));
         write_output(output, &result?)?;
         Ok(())
     }

@@ -22,6 +22,8 @@ pub(crate) struct Ws(WebSocket<TcpStream>);
 pub(crate) fn connect(port: u16, path: &str, timeout: Duration) -> Result<Ws> {
     let stream = TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(timeout))?;
+    // A browser that stops reading fails the job instead of hanging it.
+    stream.set_write_timeout(Some(timeout))?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));

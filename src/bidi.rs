@@ -6,7 +6,6 @@
 //! of the browser while an email renders.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -73,13 +72,14 @@ fn ff_err(msg: impl Into<String>) -> Error {
 }
 
 /// The BiDi port from Firefox's startup log line
-/// `WebDriver BiDi listening on ws://127.0.0.1:PORT`. Only a loopback address counts.
+/// `WebDriver BiDi listening on ws://127.0.0.1:PORT`. Only 127.0.0.1 counts, since
+/// that is the address doteml connects to.
 pub fn parse_listening(log: &str) -> Option<u16> {
     log.lines().find_map(|line| {
         let url = line.split("WebDriver BiDi listening on ws://").nth(1)?;
         let authority = url.split(['/', ' ']).next()?.trim();
         let (host, port) = authority.rsplit_once(':')?;
-        if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        if host != "127.0.0.1" {
             return None;
         }
         port.parse().ok()
@@ -91,9 +91,11 @@ pub fn parse_major(version: &str) -> Option<u32> {
     version.split('.').next()?.trim().parse().ok()
 }
 
+/// Firefox's stdout and stderr, kept in the profile so it goes when the profile does.
+const LOG_FILE: &str = "doteml-browser.log";
+
 pub struct Firefox {
     child: Child,
-    log: File,
     profile: PathBuf,
     ws: Option<Ws>,
     next_id: u64,
@@ -107,10 +109,14 @@ pub struct Firefox {
 
 impl Firefox {
     pub fn launch(executable: &Path, timeout: Duration) -> Result<Firefox> {
-        let profile = crate::fsutil::private_tempdir("doteml-")?.keep();
+        // Removed by `TempDir` if anything fails before the browser starts; after that,
+        // `shutdown` removes it.
+        let profile_dir = crate::fsutil::private_tempdir("doteml-")?;
+        let profile = profile_dir.path().to_path_buf();
         crate::fsutil::write_private(&profile.join("user.js"), user_js().as_bytes())?;
         // A file, not a pipe: the browser logs a lot and would block once a pipe fills.
-        let log = tempfile::tempfile()?;
+        // It is read back by path, so the reads never move the offset Firefox writes at.
+        let log = File::create(profile.join(LOG_FILE))?;
         let mut cmd = Command::new(executable);
         cmd.args(["--headless", "--no-remote", "--profile"])
             .arg(&profile)
@@ -124,11 +130,11 @@ impl Firefox {
             .env("MOZ_CRASHREPORTER_NO_REPORT", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::from(log.try_clone()?))
-            .stderr(Stdio::from(log.try_clone()?));
+            .stderr(Stdio::from(log));
         let child = cmd.spawn()?;
+        let profile = profile_dir.keep();
         let mut ff = Firefox {
             child,
-            log,
             profile,
             ws: None,
             next_id: 0,
@@ -147,14 +153,13 @@ impl Firefox {
         }
     }
 
-    fn log_text(&mut self) -> String {
-        let mut text = String::new();
-        let _ = self.log.seek(SeekFrom::Start(0));
-        let _ = self.log.read_to_string(&mut text);
-        text
+    fn log_text(&self) -> String {
+        std::fs::read(self.profile.join(LOG_FILE))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default()
     }
 
-    fn log_tail(&mut self) -> String {
+    fn log_tail(&self) -> String {
         let text = self.log_text();
         let text = text.trim();
         text.chars()
@@ -360,7 +365,7 @@ mod tests {
                    WebDriver BiDi listening on ws://127.0.0.1:41235\n";
         assert_eq!(parse_listening(log), Some(41235));
         assert_eq!(
-            parse_listening("WebDriver BiDi listening on ws://localhost:9222/"),
+            parse_listening("WebDriver BiDi listening on ws://127.0.0.1:9222/"),
             Some(9222)
         );
     }
@@ -369,6 +374,15 @@ mod tests {
     fn listening_refuses_other_hosts() {
         assert_eq!(
             parse_listening("WebDriver BiDi listening on ws://10.0.0.5:9222"),
+            None
+        );
+        // doteml connects to 127.0.0.1 only, so another loopback name doesn't count.
+        assert_eq!(
+            parse_listening("WebDriver BiDi listening on ws://localhost:9222"),
+            None
+        );
+        assert_eq!(
+            parse_listening("WebDriver BiDi listening on ws://[::1]:9222"),
             None
         );
         assert_eq!(parse_listening("nothing yet"), None);
