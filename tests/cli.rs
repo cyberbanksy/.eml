@@ -2,6 +2,7 @@ mod common;
 
 use assert_cmd::Command;
 use common::*;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 /// Every CLI run is bounded so a hung renderer fails the test instead of the CI job.
@@ -285,4 +286,37 @@ fn chrome_refuses_jpg_taller_than_jpeg_allows() {
         .failure()
         .stderr(contains("65,535"));
     assert!(!out.exists(), "no empty or partial file is left behind");
+}
+
+#[test]
+fn cli_notes_web_images_left_out() {
+    let (d, p) = security_eml(r#"<img src="https://images.example/logo.png"><p>hi</p>"#);
+    let out = d.path().join("o.html");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("--remote-images"));
+    doteml()
+        .args(["-f", "html", "--remote-images", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("Note:").not());
+}
+
+#[test]
+fn cli_no_note_without_web_images() {
+    let (d, p) = security_eml("<p>hi</p>");
+    let out = d.path().join("o.html");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("Note:").not());
 }
