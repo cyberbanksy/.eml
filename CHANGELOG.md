@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.2.5 - 2026-12-03
+
 ### Changed
 
 - The right-click action (macOS Quick Action, Windows Send to, Linux Open With) now loads the email's web images, so the PDF looks the way the email did in your mail app instead of showing empty boxes. Loading them contacts the sender's servers, as a mail app does when it shows images. The command line still blocks them unless you add `--remote-images`. A Quick Action installed by an earlier version is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
