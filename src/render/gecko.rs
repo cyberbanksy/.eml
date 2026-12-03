@@ -17,7 +17,9 @@ use crate::html::RESIZE_SCRIPT;
 
 /// Remote request destinations `--allow-remote` permits (Fetch `destination` values).
 const REMOTE_DESTINATIONS: [&str; 3] = ["image", "style", "font"];
-const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Firefox's first start on Windows (new profile, software compositor) can take well
+/// over Chrome's 30 seconds.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// US Letter with 0.4 in margins, in the centimetres BiDi uses.
 const PAGE_WIDTH_CM: f64 = 21.59;
 const PAGE_HEIGHT_CM: f64 = 27.94;

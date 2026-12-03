@@ -5,7 +5,7 @@
 mod common;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use assert_cmd::Command;
@@ -14,8 +14,12 @@ use doteml::browser::find_firefox;
 use doteml::{BackendChoice, ConvertOptions, Format, convert};
 use predicates::str::contains;
 
-/// Options for the Firefox backend, or `None` (test skipped) when there is no Firefox.
-fn firefox(format: Format) -> Option<ConvertOptions> {
+/// Firefox tests run one at a time: a dozen cold starts at once overload a CI runner.
+static ONE_FIREFOX: Mutex<()> = Mutex::new(());
+
+/// A lock to hold for the test, and options for the Firefox backend; `None` (test
+/// skipped) when there is no Firefox.
+fn firefox(format: Format) -> Option<(MutexGuard<'static, ()>, ConvertOptions)> {
     if let Err(e) = find_firefox() {
         assert!(
             std::env::var_os("DOTEML_REQUIRE_FIREFOX").is_none(),
@@ -24,11 +28,15 @@ fn firefox(format: Format) -> Option<ConvertOptions> {
         eprintln!("skipped: {e}");
         return None;
     }
-    Some(ConvertOptions {
-        format,
-        backend: BackendChoice::Firefox,
-        ..Default::default()
-    })
+    let guard = ONE_FIREFOX.lock().unwrap_or_else(|e| e.into_inner());
+    Some((
+        guard,
+        ConvertOptions {
+            format,
+            backend: BackendChoice::Firefox,
+            ..Default::default()
+        },
+    ))
 }
 
 struct Tracker {
@@ -64,7 +72,7 @@ impl Drop for Tracker {
 
 #[test]
 fn firefox_legoland_pdf() {
-    let Some(opts) = firefox(Format::Pdf) else {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
         return;
     };
     let d = tempfile::tempdir().unwrap();
@@ -79,7 +87,7 @@ fn firefox_legoland_pdf() {
 
 #[test]
 fn firefox_legoland_png() {
-    let Some(opts) = firefox(Format::Png) else {
+    let Some((_one, opts)) = firefox(Format::Png) else {
         return;
     };
     let d = tempfile::tempdir().unwrap();
@@ -91,7 +99,7 @@ fn firefox_legoland_png() {
 
 #[test]
 fn firefox_simple_jpg() {
-    let Some(opts) = firefox(Format::Jpg) else {
+    let Some((_one, opts)) = firefox(Format::Jpg) else {
         return;
     };
     let (d, p) = simple_eml();
@@ -102,7 +110,7 @@ fn firefox_simple_jpg() {
 
 #[test]
 fn firefox_js_does_not_run() {
-    let Some(opts) = firefox(Format::Pdf) else {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
         return;
     };
     let (d, p) = security_eml(
@@ -117,7 +125,7 @@ fn firefox_js_does_not_run() {
 
 #[test]
 fn firefox_meta_refresh_cannot_replace_document() {
-    let Some(opts) = firefox(Format::Pdf) else {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
         return;
     };
     let (d, p) = security_eml(
@@ -132,7 +140,7 @@ fn firefox_meta_refresh_cannot_replace_document() {
 
 #[test]
 fn firefox_blocks_remote_by_default() {
-    let Some(opts) = firefox(Format::Png) else {
+    let Some((_one, opts)) = firefox(Format::Png) else {
         return;
     };
     let t = Tracker::start();
@@ -146,7 +154,7 @@ fn firefox_blocks_remote_by_default() {
 
 #[test]
 fn firefox_remote_opt_in() {
-    let Some(mut opts) = firefox(Format::Png) else {
+    let Some((_one, mut opts)) = firefox(Format::Png) else {
         return;
     };
     opts.allow_remote = true;
@@ -158,7 +166,7 @@ fn firefox_remote_opt_in() {
 
 #[test]
 fn firefox_body_cannot_overpaint_header() {
-    let Some(opts) = firefox(Format::Png) else {
+    let Some((_one, opts)) = firefox(Format::Png) else {
         return;
     };
     let (d1, benign) = security_eml("<p>real body</p>");
@@ -182,7 +190,7 @@ fn firefox_body_cannot_overpaint_header() {
 
 #[test]
 fn firefox_refuses_jpg_taller_than_jpeg_allows() {
-    let Some(opts) = firefox(Format::Jpg) else {
+    let Some((_one, opts)) = firefox(Format::Jpg) else {
         return;
     };
     let (d, p) = tall_eml();
@@ -194,9 +202,9 @@ fn firefox_refuses_jpg_taller_than_jpeg_allows() {
 
 #[test]
 fn firefox_doctor() {
-    if firefox(Format::Pdf).is_none() {
+    let Some((_one, _)) = firefox(Format::Pdf) else {
         return;
-    }
+    };
     Command::cargo_bin("doteml")
         .unwrap()
         .args(["doctor", "--backend", "gecko"])
