@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - Firefox backend: `--backend firefox` (or `gecko`) renders PDF, PNG and JPG with Firefox 140+ or another Gecko browser (ESR, Developer Edition, Nightly, LibreWolf) over WebDriver BiDi, with the same blocking of remote content and scripts as the Chrome backend. `DOTEML_FIREFOX` points at a specific browser, and `auto` uses Firefox when no Chrome-family browser is installed.
 
+### Changed
+
+- The command line now loads an email's web images by default, the same as the right-click action, so the PDF looks the way the email did in your mail app. Loading them contacts the sender's servers, as a mail app does when it shows images. Add `--no-remote-images` for a PDF that contacts nothing. `--remote-images` is still accepted and changes nothing.
+
 ## 0.2.5 - 2026-12-03
 
 ### Changed

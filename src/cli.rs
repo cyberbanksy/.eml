@@ -21,9 +21,12 @@ pub struct CommonOpts {
     /// JPG quality
     #[arg(short, long, default_value_t = 85, value_parser = clap::value_parser!(u8).range(1..=100))]
     pub quality: u8,
-    /// Load remote images and styles (off by default: blocks trackers)
-    #[arg(long)]
+    /// Load the email's web images and styles (the default; contacts the sender's servers)
+    #[arg(long, overrides_with = "no_remote_images")]
     pub remote_images: bool,
+    /// Block web images and styles, so the PDF contacts nothing (and trackers never fire)
+    #[arg(long, overrides_with = "remote_images")]
+    pub no_remote_images: bool,
     /// Rendering engine
     #[arg(long, value_enum, default_value_t = BackendChoice::Auto, env = "DOTEML_BACKEND")]
     pub backend: BackendChoice,
@@ -181,16 +184,17 @@ pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
     if c.output.is_some() && c.files.len() > 1 {
         return usage_error("--output can only be used with a single file");
     }
+    let allow_remote = !c.no_remote_images;
     let opts = ConvertOptions {
         format,
         quality: c.quality,
-        allow_remote: c.remote_images,
+        allow_remote,
         backend: c.backend,
     };
     let mut renderer = None;
     if format != Format::Html {
         match Renderer::new(RenderOptions {
-            allow_remote: c.remote_images,
+            allow_remote,
             backend: c.backend,
             ..Default::default()
         }) {
@@ -207,7 +211,7 @@ pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
         match convert(f, c.output.as_deref(), &opts, renderer.as_mut()) {
             Ok(out) => {
                 println!("{} -> {}", f.display(), out.display());
-                if !c.remote_images && crate::convert::has_remote_content(f) {
+                if !allow_remote && crate::convert::has_remote_content(f) {
                     left_out += 1;
                 }
             }
@@ -224,8 +228,7 @@ pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
             format!("{left_out} of these emails have")
         };
         eprintln!(
-            "Note: {which} images on the web, which were not loaded (they can track when you open \
-             an email). Add --remote-images to include them."
+            "Note: {which} images on the web, which were left out because of --no-remote-images."
         );
     }
     if failed > 0 {
