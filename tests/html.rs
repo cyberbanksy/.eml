@@ -184,3 +184,29 @@ fn body_is_isolated_in_a_frame() {
     assert!(!h.contains("<style>#doteml-hdr{display:none}</style>"));
     assert!(h.contains("&lt;style&gt;#doteml-hdr{display:none}&lt;/style&gt;"));
 }
+
+#[test]
+fn finds_remote_content() {
+    let remote = |body: &str| {
+        let raw = format!("From: a@example.com\nSubject: x\nContent-Type: text/html\n\n{body}");
+        doteml::html::has_remote_content(&doteml::parser::parse_eml_bytes(raw.as_bytes()))
+    };
+    assert!(remote(
+        r#"<img src="https://sign.example.com/static/logo.png">"#
+    ));
+    assert!(remote(r#"<img alt="" SRC = 'http://x.example/a.gif'>"#));
+    assert!(remote(r#"<td background="//cdn.example/bg.png">"#));
+    assert!(remote(
+        r#"<div style="background:url( 'https://x.example/a.png')">"#
+    ));
+    assert!(remote(
+        r#"<style>@import "https://x.example/a.css";</style>"#
+    ));
+    assert!(!remote(
+        r#"<img src="cid:logo@x"><img src="data:image/png;base64,AAAA">"#
+    ));
+    assert!(!remote(
+        r#"<a href="https://example.com">a link is not loaded</a>"#
+    ));
+    assert!(!remote("<p>see https://example.com/a.png</p>"));
+}

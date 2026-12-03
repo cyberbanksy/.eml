@@ -35,7 +35,7 @@ fn macos_quick_action_plists() {
         .as_string()
         .unwrap();
     assert!(
-        script.contains("'/Users/me/my bin/doteml' \"${files[@]}\""),
+        script.contains("'/Users/me/my bin/doteml' --remote-images \"${files[@]}\""),
         "{script}"
     );
 
@@ -53,7 +53,7 @@ fn windows_sendto_forwards_all_args() {
     .unwrap();
     let content = std::fs::read_to_string(&bat).unwrap();
     assert!(
-        content.contains(r#""C:\Program Files\doteml\doteml.exe" %*"#),
+        content.contains(r#""C:\Program Files\doteml\doteml.exe" --remote-images %*"#),
         "{content}"
     );
     assert!(!content.contains("for %%"));
@@ -76,7 +76,7 @@ fn linux_desktop_entry_quotes_exec() {
     let desktop = install_linux_at(data.path(), Path::new("/opt/my env/bin/doteml")).unwrap();
     let content = std::fs::read_to_string(&desktop).unwrap();
     assert!(
-        content.contains(r#"Exec="/opt/my env/bin/doteml" %F"#),
+        content.contains(r#"Exec="/opt/my env/bin/doteml" --remote-images %F"#),
         "{content}"
     );
     assert!(content.contains("MimeType=message/rfc822;"));
@@ -124,6 +124,39 @@ fn macos_auto_install_refreshes_existing_action() {
         "rewritten for this binary"
     );
     assert!(old.join("Contents/Info.plist").exists());
+}
+
+#[test]
+fn macos_auto_install_updates_an_action_without_images() {
+    let home = tempfile::tempdir().unwrap();
+    let exe = Path::new("/opt/homebrew/bin/doteml");
+    let workflow = auto_install_macos_at(home.path(), exe).unwrap().unwrap();
+
+    // What 0.2.4 and earlier installed: the same action, without --remote-images.
+    let doc_path = workflow.join("Contents/document.wflow");
+    let old = std::fs::read_to_string(&doc_path)
+        .unwrap()
+        .replace("--remote-images ", "");
+    std::fs::write(&doc_path, old).unwrap();
+    assert!(
+        !macos_installed_script(home.path())
+            .unwrap()
+            .contains("--remote-images")
+    );
+
+    assert!(auto_install_macos_at(home.path(), exe).unwrap().is_none());
+    let script = macos_installed_script(home.path()).unwrap();
+    assert!(script.contains("doteml --remote-images "), "{script}");
+}
+
+#[test]
+fn macos_auto_install_leaves_a_removed_action_removed_even_when_old() {
+    let home = tempfile::tempdir().unwrap();
+    let exe = Path::new("/opt/homebrew/bin/doteml");
+    install_macos_at(home.path(), exe).unwrap();
+    uninstall_macos_at(home.path()).unwrap();
+    auto_install_macos_at(home.path(), exe).unwrap();
+    assert!(!macos_installed_at(home.path()));
 }
 
 /// A throwaway preferences domain, deleted when dropped so a failing test leaves
