@@ -1,4 +1,5 @@
-//! Rendering backends: Chrome/Edge over DevTools everywhere, WebKit on macOS.
+//! Rendering backends: Chrome/Edge over DevTools and Firefox over WebDriver BiDi
+//! everywhere, WebKit on macOS.
 
 use std::path::Path;
 use std::time::Duration;
@@ -7,16 +8,20 @@ use crate::browser::{DOWNLOAD_URL, MIN_VERSION, parse_major};
 use crate::error::{Error, Result};
 
 mod chrome;
+mod gecko;
 #[cfg(target_os = "macos")]
 mod webkit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, clap::ValueEnum)]
 pub enum BackendChoice {
-    /// WebKit on macOS, Chrome/Edge elsewhere
+    /// WebKit on macOS, Chrome/Edge elsewhere; Firefox when neither is available
     #[default]
     Auto,
     Chrome,
     Webkit,
+    /// Firefox, LibreWolf or another Gecko browser
+    #[value(alias = "gecko")]
+    Firefox,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,17 +71,18 @@ impl Renderer {
         let backend: Box<dyn Backend> = match opts.backend {
             BackendChoice::Chrome => Box::new(chrome::ChromeBackend::new(opts)?),
             BackendChoice::Webkit => webkit_backend(opts)?,
+            BackendChoice::Firefox => Box::new(gecko::GeckoBackend::new(opts)?),
             BackendChoice::Auto => {
                 if cfg!(target_os = "macos") {
                     match webkit_backend(opts) {
                         Ok(b) => b,
                         Err(e) => {
                             eprintln!("webkit backend unavailable ({e}); falling back to chrome");
-                            Box::new(chrome::ChromeBackend::new(opts)?)
+                            chrome_or_firefox(opts)?
                         }
                     }
                 } else {
-                    Box::new(chrome::ChromeBackend::new(opts)?)
+                    chrome_or_firefox(opts)?
                 }
             }
         };
@@ -95,6 +101,24 @@ impl Renderer {
         quality: u8,
     ) -> Result<()> {
         self.backend.render(html, output, fmt, quality)
+    }
+}
+
+/// Chrome/Edge, or Firefox when no Chromium browser is installed. A `DOTEML_BROWSER`
+/// that names a missing or unusable browser is reported, not silently replaced.
+fn chrome_or_firefox(opts: RenderOptions) -> Result<Box<dyn Backend>> {
+    let chose_browser = std::env::var_os("DOTEML_BROWSER").is_some_and(|v| !v.is_empty());
+    match chrome::ChromeBackend::new(opts) {
+        Ok(b) => Ok(Box::new(b)),
+        Err(chrome_err @ Error::BrowserNotFound(_)) if !chose_browser => {
+            match gecko::GeckoBackend::new(opts) {
+                Ok(b) => Ok(Box::new(b)),
+                // Neither browser: the Chrome message names the usual fix.
+                Err(Error::BrowserNotFound(_)) => Err(chrome_err),
+                Err(e) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
     }
 }
 

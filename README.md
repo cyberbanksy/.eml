@@ -102,9 +102,11 @@ The header block at the top of the page is written by doteml from the parsed hea
 |----|----------------|-------|
 | **macOS** | WebKit (built in) | nothing |
 | **Windows** | Microsoft Edge (built in) | nothing |
-| **Linux** | Chrome, Chromium, Edge, or Brave | one of those, version 110+ |
+| **Linux** | Chrome, Chromium, Edge, or Brave | one of those, version 110+ (or Firefox 140+) |
 
 With WebKit, a PDF is one page as tall as the email (no awkward page breaks); use `--backend chrome` for US Letter pages. `doteml doctor` shows which engine it found. Force one with `--backend chrome` or `--backend webkit` (or `DOTEML_BACKEND`), and point at a specific browser with `DOTEML_BROWSER=/path/to/chrome`. HTML output needs no engine. On a Mac without a logged-in GUI session (SSH, launchd), WebKit is unavailable and doteml falls back to Chrome automatically.
+
+**Firefox.** `--backend firefox` (or `gecko`) renders with Firefox 140+ or another Gecko browser (Firefox ESR, Developer Edition, Nightly, LibreWolf), over WebDriver BiDi in a throwaway headless profile with page scripts off. Point at a specific one with `DOTEML_FIREFOX=/path/to/firefox`. PDFs are US Letter pages, as with Chrome. When no Chrome-family browser is installed, `auto` uses Firefox. Firefox has no private pipe, so while it runs it listens on a random port on 127.0.0.1; doteml takes the browser's only WebDriver session as soon as the port opens, so no other program can drive it. The Snap package of Firefox may not be able to read doteml's temporary profile; if it fails to start, use Mozilla's own build or apt package.
 
 Inputs larger than 100 MB are refused, and inline images over 25 MB are left out, to keep memory use bounded.
 
@@ -139,7 +141,7 @@ doteml [OPTIONS] <FILES>...
   -o, --output <PATH>               Output path (single file only)
   -q, --quality <1-100>             JPG quality [default: 85]
       --remote-images               Load remote images and styles
-      --backend <auto|chrome|webkit> Rendering engine [default: auto]
+      --backend <auto|chrome|webkit|firefox> Rendering engine [default: auto]
   -V, --version / -h, --help
 ```
 

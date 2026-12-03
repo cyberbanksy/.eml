@@ -265,6 +265,12 @@ fn run_doctor(backend: BackendChoice, fix: bool) -> ExitCode {
                     info.product,
                     browser::MIN_VERSION
                 );
+            } else if info.name == "firefox" {
+                println!(
+                    "Version:  {} (need {}+)",
+                    info.product,
+                    browser::FIREFOX_MIN_VERSION
+                );
             } else {
                 println!("Version:  {}", info.product);
             }
