@@ -62,12 +62,15 @@ build uploads `steps.cargo-cyclonedx.outputs.paths` (cargo-dist writes `output`)
 least privilege the workflow's default permission is `contents: read`, with `contents: write`
 only on `host` and `publish-homebrew-formula`; actions are pinned to commit SHAs; and each
 build job copies its attestation bundle to `doteml-<target>.intoto.jsonl` so it ships with
-the release. Re-apply those edits if you ever run `dist generate` again.
+the release. The `publish-crate` job at the end, with `actions: write`, starts the crates.io
+publish. Re-apply those edits if you ever run `dist generate` again.
 
 ### crates.io
 
-`.github/workflows/publish-crate.yml` publishes each release to crates.io after the
-release workflow succeeds (or run it by hand with a tag). It uses crates.io trusted
+`.github/workflows/publish-crate.yml` publishes each release to crates.io. The release
+workflow's hand-added `publish-crate` job starts it once the release is out (crates.io
+trusted publishing refuses runs started by `workflow_run`, so it is dispatched); you can
+also run it by hand with a tag. It uses crates.io trusted
 publishing, so no token is stored. The very first publish needs a token: create one at
 crates.io → Account Settings → API Tokens (scope `publish-new`), save it as the
 `CARGO_REGISTRY_TOKEN` repository secret, run the workflow for the current tag, then on
