@@ -290,11 +290,10 @@ impl Browser {
         // Root cannot use the setuid sandbox. Containers set DOTEML_CHROME_NO_SANDBOX
         // because Docker's default seccomp profile blocks the user namespaces the
         // sandbox needs, and /dev/shm there is too small. Scripts stay off either way.
-        let mut sandbox_off = chrome_no_sandbox_requested();
         #[cfg(unix)]
-        if unsafe { libc::geteuid() } == 0 {
-            sandbox_off = true;
-        }
+        let sandbox_off = chrome_no_sandbox_requested() || unsafe { libc::geteuid() } == 0;
+        #[cfg(not(unix))]
+        let sandbox_off = chrome_no_sandbox_requested();
         if sandbox_off {
             cmd.arg("--no-sandbox");
         }
