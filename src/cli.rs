@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::convert::{ConvertOptions, Format, convert};
+use crate::fsutil::{reject_symlink, write_output};
 use crate::render::{BackendChoice, RenderOptions, Renderer};
 use crate::{browser, integrations, verify};
 
@@ -348,22 +349,33 @@ fn run_verify(pdfs: &[PathBuf], extract: Option<&Path>, json: bool) -> ExitCode 
         };
         if let Some(target) = extract {
             let dest = if target.is_dir() {
-                target.join(&report.embedded_file_name)
+                verify::extract_destination(target, &report.embedded_file_name)
             } else {
-                target.to_path_buf()
+                Ok(target.to_path_buf())
             };
-            if dest.exists() {
-                eprintln!(
-                    "{}: refusing to overwrite {}",
-                    pdf.display(),
-                    dest.display()
-                );
-                code = ExitCode::FAILURE;
-            } else if let Err(e) = std::fs::write(&dest, &report.eml) {
-                eprintln!("{}: {e}", dest.display());
-                code = ExitCode::FAILURE;
-            } else if !json {
-                println!("extracted {}", dest.display());
+            match dest {
+                Err(e) => {
+                    eprintln!("{}: {e}", pdf.display());
+                    code = ExitCode::FAILURE;
+                }
+                Ok(dest) => {
+                    if let Err(e) = reject_symlink(&dest) {
+                        eprintln!("{}: {e}", pdf.display());
+                        code = ExitCode::FAILURE;
+                    } else if dest.exists() {
+                        eprintln!(
+                            "{}: refusing to overwrite {}",
+                            pdf.display(),
+                            dest.display()
+                        );
+                        code = ExitCode::FAILURE;
+                    } else if let Err(e) = write_output(&dest, &report.eml) {
+                        eprintln!("{}: {e}", dest.display());
+                        code = ExitCode::FAILURE;
+                    } else if !json {
+                        println!("extracted {}", dest.display());
+                    }
+                }
             }
         }
         if !report.ok && code == ExitCode::SUCCESS {

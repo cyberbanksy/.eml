@@ -24,7 +24,9 @@ name = "doteml"
 path = "src/main.rs"
 
 [dependencies]
-mail-parser = "=0.11.9"
+# full_encoding enables encoding_rs. Without it, GB2312/GBK/GB18030, Shift_JIS,
+# Big5, ISO-2022-JP and the other multi-byte charsets are left undecoded.
+mail-parser = { version = "=0.11.9", features = ["full_encoding"] }
 # no chrono: unmaintained (RUSTSEC-2026-0543), and doteml writes its own PDF dates
 lopdf = { version = "0.47.0", default-features = false, features = ["rayon"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }

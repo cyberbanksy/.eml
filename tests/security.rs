@@ -161,6 +161,23 @@ fn oversized_eml_refused() {
 
 #[cfg(unix)]
 #[test]
+fn html_output_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let (d, p) = security_eml("<p>secret</p>");
+    let out = d.path().join("o.html");
+    let opts = ConvertOptions {
+        format: Format::Html,
+        ..Default::default()
+    };
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn output_symlink_refused() {
     let (d, p) = security_eml("<p>x</p>");
     let target = d.path().join("precious.txt");

@@ -58,10 +58,20 @@ static META_REFRESH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>"#).unwrap());
 static BASE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<base\b[^>]*>").unwrap());
 /// An attribute or CSS `url()` that points at a web address (`http:`, `https:` or `//host`).
+/// `href` counts on elements that fetch it (`link`, SVG `image` / `use`). An `<a href>` is
+/// not fetched, so it does not count. `data` counts (`<object data>`).
 static REMOTE_REF_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)(?:\b(?:src|srcset|background|poster)\s*=\s*["']?|url\(\s*["']?|@import\s+["'])\s*(?:https?:)?//"#,
-    )
+    Regex::new(concat!(
+        r"(?i)(?:",
+        r#"\b(?:src|srcset|background|poster|data)\s*=\s*["']?"#,
+        r"|",
+        r#"url\(\s*["']?"#,
+        r"|",
+        r#"@import\s+["']"#,
+        r"|",
+        r#"<(?:link|image|use)\b[^>]*?\bhref\s*=\s*["']?"#,
+        r")\s*(?:https?:)?//",
+    ))
     .unwrap()
 });
 static MIME_RE: LazyLock<Regex> =

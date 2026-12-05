@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use doteml::parse_eml;
+use doteml::{ParsedEmail, parse_eml, parse_eml_bytes};
 
 #[test]
 fn simple_subject() {
@@ -192,6 +192,259 @@ fn attachments_listed_in_order() {
         .map(|a| a.filename.clone())
         .collect();
     assert_eq!(names, ["invite.ics", "doc.pdf"]);
+}
+
+#[test]
+fn named_html_is_the_body() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: named\nMIME-Version: 1.0\n\
+         Content-Type: text/html; charset=utf-8; name=\"message.html\"\n\n\
+         <html><body><p>Hello body</p></body></html>\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.html_body.contains("Hello body"), "{}", e.html_body);
+    assert!(e.attachments.is_empty(), "{:?}", e.attachments);
+    assert!(!e.body_html().contains("No content"));
+}
+
+#[test]
+fn inline_filename_plain_is_the_body() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: named\nMIME-Version: 1.0\n\
+         Content-Type: text/plain; charset=utf-8\n\
+         Content-Disposition: inline; filename=\"notes.txt\"\n\n\
+         Hello plain\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.text_body.contains("Hello plain"), "{:?}", e.text_body);
+    assert!(e.attachments.is_empty(), "{:?}", e.attachments);
+    assert!(e.body_html().contains("Hello plain"));
+}
+
+#[test]
+fn named_html_in_alternative_is_the_body() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: alt\nMIME-Version: 1.0\n\
+         Content-Type: multipart/alternative; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/plain; charset=utf-8; name=\"message.txt\"\n\n\
+         Plain fallback\n\
+         --B\nContent-Type: text/html; charset=utf-8; name=\"message.html\"\n\
+         Content-Disposition: inline; filename=\"message.html\"\n\n\
+         <html><body><p>HTML body</p></body></html>\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.html_body.contains("HTML body"), "{}", e.html_body);
+    assert!(e.text_body.contains("Plain fallback"), "{:?}", e.text_body);
+    assert!(
+        e.attachments.is_empty(),
+        "{:?}",
+        e.attachments
+            .iter()
+            .map(|a| a.filename.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn explicit_attachment_text_stays_an_attachment() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: att\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/plain\n\nCover note\n\
+         --B\nContent-Type: text/html; name=\"message.html\"\n\
+         Content-Disposition: attachment; filename=\"message.html\"\n\n\
+         <p>Attached html</p>\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.text_body.contains("Cover note"), "{:?}", e.text_body);
+    assert!(e.html_body.is_empty(), "{}", e.html_body);
+    assert_eq!(e.attachments.len(), 1);
+    assert_eq!(e.attachments[0].filename, "message.html");
+    assert!(e.body_html().contains("Cover note"));
+    assert!(!e.body_html().contains("Attached html"));
+}
+
+#[test]
+fn second_html_part_stays_an_attachment() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: two\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/html\n\n<p>main</p>\n\
+         --B\nContent-Type: text/html\n\n<p>extra</p>\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.html_body.contains("main"), "{}", e.html_body);
+    assert!(!e.html_body.contains("extra"));
+    assert_eq!(e.attachments.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&e.attachments[0].data).contains("extra"),
+        "{:?}",
+        e.attachments
+    );
+}
+
+#[test]
+fn blank_html_falls_back_to_plain() {
+    for (label, raw) in [
+        (
+            "html after plain",
+            "From: a@example.com\nSubject: blank\nMIME-Version: 1.0\n\
+             Content-Type: multipart/alternative; boundary=\"B\"\n\n\
+             --B\nContent-Type: text/plain; charset=utf-8\n\n\
+             Useful plain text\n\
+             --B\nContent-Type: text/html; charset=utf-8\n\n\
+             \n   \n\t\n\
+             --B--\n",
+        ),
+        (
+            "html before plain",
+            "From: a@example.com\nSubject: blank\nMIME-Version: 1.0\n\
+             Content-Type: multipart/alternative; boundary=\"B\"\n\n\
+             --B\nContent-Type: text/html; charset=utf-8\n\n\
+             \n\n\
+             --B\nContent-Type: text/plain; charset=utf-8\n\n\
+             Useful plain text\n\
+             --B--\n",
+        ),
+    ] {
+        let (_d, p) = write_eml("m.eml", raw);
+        let e = parse_eml(&p).unwrap();
+        assert!(
+            e.html_body.trim().is_empty(),
+            "{label}: html={:?}",
+            e.html_body
+        );
+        assert!(
+            e.text_body.contains("Useful plain text"),
+            "{label}: text={:?}",
+            e.text_body
+        );
+        let body = e.body_html();
+        assert!(body.contains("Useful plain text"), "{label}: {body}");
+        assert!(!body.contains("No content"), "{label}: {body}");
+        assert!(e.attachments.is_empty(), "{label}: {:?}", e.attachments);
+    }
+}
+
+#[test]
+fn whitespace_html_field_falls_back_to_text() {
+    let e = ParsedEmail {
+        html_body: " \n\t ".into(),
+        text_body: "Useful plain text".into(),
+        ..Default::default()
+    };
+    let body = e.body_html();
+    assert!(body.contains("Useful plain text"), "{body}");
+    assert!(!body.contains("No content"));
+}
+
+#[test]
+fn html_without_visible_text_still_wins_over_plain() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: img\nMIME-Version: 1.0\n\
+         Content-Type: multipart/alternative; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/plain\n\nFallback words\n\
+         --B\nContent-Type: text/html\n\n<img src=\"cid:logo\">\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.html_body.contains("cid:logo"), "{}", e.html_body);
+    assert!(e.body_html().contains("cid:logo"));
+}
+
+#[test]
+fn multibyte_charsets_are_decoded() {
+    // Byte sequences and expected text match mail-parser's charset fixtures.
+    let cases: &[(&str, &[u8], &str)] = &[
+        (
+            "gb2312",
+            b"\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7",
+            "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}",
+        ),
+        (
+            "gbk",
+            b"\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7",
+            "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}",
+        ),
+        (
+            "gb18030",
+            b"\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7",
+            "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}",
+        ),
+        (
+            "shift_jis",
+            b"\x83n\x83\x8D\x81[\x81E\x83\x8F\x81[\x83\x8B\x83h",
+            "\u{30cf}\u{30ed}\u{30fc}\u{30fb}\u{30ef}\u{30fc}\u{30eb}\u{30c9}",
+        ),
+        (
+            "big5",
+            b"\xa7A\xa6n\xa1A\xa5@\xac\xc9",
+            "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}",
+        ),
+        (
+            "iso-2022-jp",
+            b"\x1b$B%O%m!<!&%o!<%k%I\x1b(B",
+            "\u{30cf}\u{30ed}\u{30fc}\u{30fb}\u{30ef}\u{30fc}\u{30eb}\u{30c9}",
+        ),
+        ("iso-8859-1", b"\xe1\xe9\xed\xf3\xfa", "áéíóú"),
+        (
+            "windows-1252",
+            b"\xa1El \xf1and\xfa comi\xf3 \xf1oquis!",
+            "¡El ñandú comió ñoquis!",
+        ),
+        (
+            "koi8-r",
+            b"\xf0\xd2\xc9\xd7\xc5\xd4, \xcd\xc9\xd2",
+            "Привет, мир",
+        ),
+    ];
+    for (charset, body, expected) in cases {
+        let text = parse_eml_bytes(&plain_charset_message(charset, body)).text_body;
+        assert_eq!(text.trim(), *expected, "{charset}: {text:?}");
+        assert!(!text.contains('\u{FFFD}'), "{charset}: {text:?}");
+    }
+
+    let html = parse_eml_bytes(&html_charset_message(
+        "gb18030",
+        b"\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7",
+    ))
+    .html_body;
+    assert!(
+        html.contains("\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c}"),
+        "{html:?}"
+    );
+}
+
+fn plain_charset_message(charset: &str, body: &[u8]) -> Vec<u8> {
+    let mut raw = format!(
+        "From: a@example.com\r\nSubject: charset\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/plain; charset={charset}\r\n\
+         Content-Transfer-Encoding: 8bit\r\n\r\n"
+    )
+    .into_bytes();
+    raw.extend_from_slice(body);
+    raw
+}
+
+fn html_charset_message(charset: &str, inner: &[u8]) -> Vec<u8> {
+    let mut raw = format!(
+        "From: a@example.com\r\nSubject: charset\r\nMIME-Version: 1.0\r\n\
+         Content-Type: text/html; charset={charset}\r\n\
+         Content-Transfer-Encoding: 8bit\r\n\r\n<p>"
+    )
+    .into_bytes();
+    raw.extend_from_slice(inner);
+    raw.extend_from_slice(b"</p>");
+    raw
 }
 
 #[test]

@@ -35,7 +35,9 @@ pub struct ParsedEmail {
 
 impl ParsedEmail {
     pub fn body_html(&self) -> String {
-        if !self.html_body.is_empty() {
+        // Whitespace-only HTML is empty for body selection, so a text/plain
+        // alternative is used instead of a blank page.
+        if !self.html_body.trim().is_empty() {
             return self.html_body.clone();
         }
         if !self.text_body.is_empty() {
@@ -122,36 +124,53 @@ fn content_type(part: &MessagePart<'_>) -> String {
         .unwrap_or_else(|| "text/plain".to_string())
 }
 
+fn is_message_body_type(ct: &str) -> bool {
+    ct == "text/html" || ct == "text/plain"
+}
+
 fn classify(part: &MessagePart<'_>, parsed: &mut ParsedEmail) {
     let ct = content_type(part);
     let filename = part.attachment_name().map(str::to_string);
     let disposition = part
         .content_disposition()
         .map(|d| d.ctype().to_ascii_lowercase());
-    let is_attachment = disposition.as_deref() == Some("attachment")
-        || (filename.is_some() && !ct.starts_with("image/"));
+    // A filename on text/html or text/plain is normal (`name="message.html"`,
+    // or `Content-Disposition: inline; filename=...`). Only an explicit
+    // attachment disposition takes those parts out of the body.
+    let explicit_attachment = disposition.as_deref() == Some("attachment");
+    let is_attachment = explicit_attachment
+        || (filename.is_some() && !ct.starts_with("image/") && !is_message_body_type(&ct));
     let is_message = matches!(part.body, PartType::Message(_));
 
-    if !is_attachment && !is_message && ct == "text/html" && parsed.html_body.is_empty() {
-        parsed.html_body = text_of(part);
+    if !is_attachment && !is_message && ct == "text/html" {
+        let text = text_of(part);
+        if text.trim().is_empty() {
+            // Not a body and not an attachment, so a text/plain alternative can be shown.
+            return;
+        }
+        if parsed.html_body.is_empty() {
+            parsed.html_body = text;
+            return;
+        }
     } else if !is_attachment && !is_message && ct == "text/plain" && parsed.text_body.is_empty() {
         parsed.text_body = text_of(part);
-    } else {
-        let default_name = if is_message || ct.starts_with("message/") {
-            "forwarded.eml"
-        } else {
-            "attachment"
-        };
-        parsed.attachments.push(Attachment {
-            filename: filename.unwrap_or_else(|| default_name.to_string()),
-            content_type: ct,
-            data: part.contents().to_vec(),
-            content_id: part
-                .content_id()
-                .map(|s| s.trim().trim_matches(['<', '>']).to_string())
-                .filter(|s| !s.is_empty()),
-        });
+        return;
     }
+
+    let default_name = if is_message || ct.starts_with("message/") {
+        "forwarded.eml"
+    } else {
+        "attachment"
+    };
+    parsed.attachments.push(Attachment {
+        filename: filename.unwrap_or_else(|| default_name.to_string()),
+        content_type: ct,
+        data: part.contents().to_vec(),
+        content_id: part
+            .content_id()
+            .map(|s| s.trim().trim_matches(['<', '>']).to_string())
+            .filter(|s| !s.is_empty()),
+    });
 }
 
 fn text_of(part: &MessagePart<'_>) -> String {
