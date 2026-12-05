@@ -45,6 +45,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/cyberbanksy/.eml/r
 
 Then run `doteml doctor` to confirm a rendering engine was found. On macOS that first run also adds the Finder Quick Action: right-click an `.eml` file → **Quick Actions** → **Convert EML to PDF**.
 
+**Docker** (headless Chromium, non-root). The image is published to GHCR when a release is tagged:
+
+```bash
+docker run --rm -v "$PWD":/data ghcr.io/cyberbanksy/doteml message.eml
+docker run --rm -v "$PWD":/data ghcr.io/cyberbanksy/doteml --page-size a4 inbox -o out --recursive
+```
+
+Paths in the command are inside the container; the current directory is mounted at `/data`. The process runs as uid 1000. To own the files as yourself, add `--user "$(id -u):$(id -g)"`. The image is `linux/amd64` and about 1.1 GB, most of it Chromium. Chromium's own sandbox is off inside the container (`DOTEML_CHROME_NO_SANDBOX=1`): Docker's default seccomp profile blocks the user namespaces that sandbox needs, and `/dev/shm` is too small. The container is the isolation boundary. Page scripts stay disabled, and the fetch policy is the same as on the host. The published image carries a build-provenance attestation, like the release archives. See the [Dockerfile](Dockerfile).
+
 <details>
 <summary>Notes</summary>
 
@@ -58,12 +67,15 @@ Then run `doteml doctor` to confirm a rendering engine was found. On macOS that 
 ## Usage
 
 ```bash
-doteml message.eml              # -> message.pdf
-doteml -f png message.eml       # -> message.png
-doteml -f jpg -q 70 *.eml       # batch, JPG quality 70
-doteml -f html message.eml      # standalone HTML, images inlined
-doteml --no-remote-images x.eml # block web images (contacts nothing, no tracking pixels)
-doteml verify message.pdf       # check the PDF against the email embedded in it
+doteml message.eml                          # -> message.pdf (US Letter)
+doteml --page-size a4 --orientation landscape message.eml
+doteml --extract-attachments message.eml    # attachments in message_attachments/
+doteml -f png message.eml                   # -> message.png
+doteml -f jpg -q 70 *.eml                   # batch, JPG quality 70
+doteml -f html message.eml                  # standalone HTML, images inlined
+doteml inbox -o out --recursive             # a directory of .eml files
+doteml --no-remote-images x.eml             # block web images (contacts nothing, no tracking pixels)
+doteml verify message.pdf                   # check the PDF against the email embedded in it
 ```
 
 `eml2pdf`, `eml2png`, `eml2jpg`, and `eml2html` are installed as shortcuts.
@@ -102,9 +114,11 @@ The header block at the top of the page is written by doteml from the parsed hea
 | **Windows** | Microsoft Edge (built in) | nothing |
 | **Linux** | Chrome, Chromium, Edge, or Brave | one of those, version 110+ (or Firefox 140+) |
 
-With WebKit, a PDF is one page as tall as the email (no awkward page breaks); use `--backend chrome` for US Letter pages. `doteml doctor` shows which engine it found. Force one with `--backend chrome` or `--backend webkit` (or `DOTEML_BACKEND`), and point at a specific browser with `DOTEML_BROWSER=/path/to/chrome`. HTML output needs no engine. On a Mac without a logged-in GUI session (SSH, launchd), WebKit is unavailable and doteml falls back to Chrome automatically.
+PDF output defaults to **US Letter, portrait** (8.5 × 11 in), on both Chrome and Firefox. Change it with `--page-size letter|a4|legal|a3|a5` and `--orientation portrait|landscape`. The margin stays 0.4 in. PNG, JPG, and HTML ignore both flags.
 
-**Firefox.** `--backend firefox` (or `gecko`) renders with Firefox 140+ or another Gecko browser (Firefox ESR, Developer Edition, Nightly, LibreWolf), over WebDriver BiDi in a throwaway headless profile with page scripts off. Point at a specific one with `DOTEML_FIREFOX=/path/to/firefox`. PDFs are US Letter pages, as with Chrome. When no Chrome-family browser is installed, `auto` uses Firefox. Firefox has no private pipe, so while it runs it listens on a random port on 127.0.0.1; doteml takes the browser's only WebDriver session as soon as the port opens, so no other program can drive it. The Snap package of Firefox may not be able to read doteml's temporary profile; if it fails to start, use Mozilla's own build or apt package.
+With WebKit, a PDF is one page as tall as the email (no awkward page breaks). WebKit cannot paginate here: AppKit's print path blocks forever in a CLI, so `--page-size` and `--orientation` are ignored and doteml says so when you pass a non-default size or orientation. Use `--backend chrome` or `--backend firefox` for a fixed paper size. `doteml doctor` shows which engine it found. Force one with `--backend chrome` or `--backend webkit` (or `DOTEML_BACKEND`), and point at a specific browser with `DOTEML_BROWSER=/path/to/chrome`. HTML output needs no engine. On a Mac without a logged-in GUI session (SSH, launchd), WebKit is unavailable and doteml falls back to Chrome automatically.
+
+**Firefox.** `--backend firefox` (or `gecko`) renders with Firefox 140+ or another Gecko browser (Firefox ESR, Developer Edition, Nightly, LibreWolf), over WebDriver BiDi in a throwaway headless profile with page scripts off. Point at a specific one with `DOTEML_FIREFOX=/path/to/firefox`. PDF page size and orientation match Chrome. When no Chrome-family browser is installed, `auto` uses Firefox. Firefox has no private pipe, so while it runs it listens on a random port on 127.0.0.1; doteml takes the browser's only WebDriver session as soon as the port opens, so no other program can drive it. The Snap package of Firefox may not be able to read doteml's temporary profile; if it fails to start, use Mozilla's own build or apt package.
 
 Inputs larger than 100 MB are refused, and inline images over 25 MB are left out, to keep memory use bounded.
 
@@ -130,22 +144,28 @@ The right-click action loads the email's web images, so the PDF looks the way th
 
 Every output starts with a header block: **Subject, From, To, Cc, Bcc, Reply-To, Date, Message-ID**, and a list of attachments (name and size). Inline `cid:` images are embedded. Headers are shown as written in the email, except that Unicode direction-override characters (used to disguise addresses) are removed from the display.
 
-Attachments other than the email itself aren't rendered — keep the `.eml` (or extract it from the PDF) if you need them.
+Attachments other than the email itself aren't rendered. Inline `cid:` images stay in the page. `--extract-attachments` writes the other attachments (the ones named in the header block) to `<output-name>_attachments` next to the output, or to a directory you pass. Names from the email are not trusted: only the base name is kept, control characters and path separators are removed, Windows device names (`CON`, `COM1`, …) are prefixed, and the file is created mode 0600 without following a symlink or replacing a file that is already there. Two attachments that sanitize to the same name become `name` and `name-2`. A new attachment directory is mode 0700. With several emails and one directory, each email gets a subdirectory so the files cannot collide.
 
 ## Options
 
 ```text
 doteml [OPTIONS] <FILES>...
 
-  -f, --format <pdf|png|jpg|html>   Output format [default: pdf]
-  -o, --output <PATH>               Output path (single file only)
-  -q, --quality <1-100>             JPG quality [default: 85]
-      --no-remote-images            Block web images and styles (they load by default)
-      --backend <auto|chrome|webkit|firefox> Rendering engine [default: auto]
+  -f, --format <pdf|png|jpg|html>              Output format [default: pdf]
+  -o, --output <PATH>                          Output file, or a directory for a directory input
+  -q, --quality <1-100>                        JPG quality [default: 85]
+      --page-size <letter|a4|legal|a3|a5>      PDF paper [default: letter]
+      --orientation <portrait|landscape>       PDF orientation [default: portrait]
+      --extract-attachments [<DIR>]            Write non-inline attachments (see above)
+      --recursive                              Descend into subdirectories
+      --no-remote-images                       Block web images and styles (they load by default)
+      --backend <auto|chrome|webkit|firefox>   Rendering engine [default: auto]
   -V, --version / -h, --help
 ```
 
 A failed file is reported and the batch continues; the exit code is non-zero if anything failed.
+
+A directory of `.eml` files needs `-o OUTPUT_DIR` (`doteml inbox -o out`). Subdirectories are included with `--recursive`. Files that are not `.eml` are skipped. Symlinks are not followed. The output keeps the relative path (`inbox/sub/a.eml` becomes `out/sub/a.pdf`), and an existing output file is replaced, the same as a single-file conversion. When anything fails, doteml prints `converted N, failed M` and exits non-zero. One browser is reused for the whole directory; conversions run one after another.
 
 ## Development
 

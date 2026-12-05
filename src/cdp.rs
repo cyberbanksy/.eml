@@ -255,6 +255,15 @@ mod pipe {
     }
 }
 
+/// `DOTEML_CHROME_NO_SANDBOX=1` (also `true` or `yes`). Anything else, including
+/// unset, leaves the sandbox on. The container image sets it; a normal install does not.
+fn chrome_no_sandbox_requested() -> bool {
+    matches!(
+        std::env::var("DOTEML_CHROME_NO_SANDBOX").ok().as_deref(),
+        Some("1") | Some("true") | Some("yes")
+    )
+}
+
 impl Browser {
     pub fn launch(executable: &Path, timeout: Duration) -> Result<Browser> {
         let profile = crate::fsutil::private_tempdir("doteml-")?.keep();
@@ -278,9 +287,19 @@ impl Browser {
             "--disable-background-timer-throttling",
             "--disable-backgrounding-occluded-windows",
         ]);
+        // Root cannot use the setuid sandbox. Containers set DOTEML_CHROME_NO_SANDBOX
+        // because Docker's default seccomp profile blocks the user namespaces the
+        // sandbox needs, and /dev/shm there is too small. Scripts stay off either way.
+        let mut sandbox_off = chrome_no_sandbox_requested();
         #[cfg(unix)]
         if unsafe { libc::geteuid() } == 0 {
-            cmd.arg("--no-sandbox"); // Chrome refuses to run as root otherwise
+            sandbox_off = true;
+        }
+        if sandbox_off {
+            cmd.arg("--no-sandbox");
+        }
+        if chrome_no_sandbox_requested() {
+            cmd.arg("--disable-dev-shm-usage");
         }
         #[cfg(not(unix))]
         cmd.arg("--remote-debugging-port=0");

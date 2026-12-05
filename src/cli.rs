@@ -7,15 +7,19 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::convert::{ConvertOptions, Format, convert};
+use crate::fsutil::create_dir_all_nofollow;
+use crate::page::{Orientation, PageSize, PdfPage};
 use crate::render::{BackendChoice, RenderOptions, Renderer};
 use crate::{browser, integrations, verify};
 
 #[derive(Args, Debug, Clone)]
 pub struct CommonOpts {
-    /// .eml files to convert
-    #[arg(required = true)]
+    /// .eml files, or a directory of them
+    // Not `required`: `--extract-attachments message.eml` is parsed with an empty
+    // list, and run_convert puts that path back. An empty list is still an error.
+    #[arg(required = false)]
     pub files: Vec<PathBuf>,
-    /// Output path (single file only)
+    /// Output file, or a directory when converting a directory of .eml files
     #[arg(short, long)]
     pub output: Option<PathBuf>,
     /// JPG quality
@@ -30,6 +34,21 @@ pub struct CommonOpts {
     /// Rendering engine
     #[arg(long, value_enum, default_value_t = BackendChoice::Auto, env = "DOTEML_BACKEND")]
     pub backend: BackendChoice,
+    /// PDF paper size. WebKit ignores this and writes one tall page
+    #[arg(long, value_enum, default_value_t = PageSize::Letter)]
+    pub page_size: PageSize,
+    /// PDF paper orientation. WebKit ignores this and writes one tall page
+    #[arg(long, value_enum, default_value_t = Orientation::Portrait)]
+    pub orientation: Orientation,
+    /// Write non-inline attachments to DIR, or beside the output when DIR is omitted
+    ///
+    /// The flag alone (and `--extract-attachments -`) uses `<output-name>_attachments`
+    /// next to each output file. A directory literally named `-` is `./-`.
+    #[arg(long, value_name = "DIR", num_args = 0..=1, default_missing_value = "-")]
+    pub extract_attachments: Option<PathBuf>,
+    /// Also convert .eml files in subdirectories
+    #[arg(long)]
+    pub recursive: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -37,7 +56,13 @@ pub struct CommonOpts {
     name = "doteml",
     version,
     about = "Convert .eml files to PDF, PNG, JPG, or HTML.",
-    after_help = "Examples:\n  doteml message.eml\n  doteml -f png *.eml\n  doteml verify message.pdf"
+    after_help = "Examples:\n  \
+        doteml message.eml\n  \
+        doteml -f png *.eml\n  \
+        doteml --page-size a4 --orientation landscape message.eml\n  \
+        doteml --extract-attachments message.eml\n  \
+        doteml inbox -o out --recursive\n  \
+        doteml verify message.pdf"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -180,24 +205,162 @@ fn usage_error(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
-    if c.output.is_some() && c.files.len() > 1 {
-        return usage_error("--output can only be used with a single file");
+struct Job {
+    input: PathBuf,
+    output: Option<PathBuf>,
+    extract_dir: Option<PathBuf>,
+}
+
+enum Inputs {
+    Files(Vec<PathBuf>),
+    Dirs(Vec<PathBuf>),
+}
+
+pub fn run_convert(format: Format, mut c: CommonOpts) -> ExitCode {
+    // `--extract-attachments message.eml` must convert that file. The flag's
+    // optional directory would otherwise consume the only path.
+    if c.files.is_empty()
+        && let Some(dir) = c.extract_attachments.clone()
+        && !beside_marker(&dir)
+    {
+        c.files.push(dir);
+        c.extract_attachments = Some(PathBuf::from("-"));
     }
-    let allow_remote = !c.no_remote_images;
+    if c.files.is_empty() {
+        return usage_error("an .eml file or a directory is required");
+    }
+    let inputs = match group_inputs(&c.files) {
+        Ok(inputs) => inputs,
+        Err(msg) => return usage_error(&msg),
+    };
     let opts = ConvertOptions {
         format,
         quality: c.quality,
-        allow_remote,
+        allow_remote: !c.no_remote_images,
         backend: c.backend,
+        page: PdfPage {
+            size: c.page_size,
+            orientation: c.orientation,
+        },
+        extract_dir: None,
     };
+    match inputs {
+        Inputs::Files(files) => convert_files(format, &c, opts, files),
+        Inputs::Dirs(dirs) => convert_dirs(format, &c, opts, dirs),
+    }
+}
+
+fn convert_files(
+    format: Format,
+    c: &CommonOpts,
+    opts: ConvertOptions,
+    files: Vec<PathBuf>,
+) -> ExitCode {
+    if c.recursive {
+        return usage_error("--recursive applies to a directory of .eml files");
+    }
+    if c.output.is_some() && files.len() > 1 {
+        return usage_error("--output can only be used with a single file");
+    }
+    let outputs: Vec<PathBuf> = files
+        .iter()
+        .map(|f| {
+            c.output
+                .clone()
+                .unwrap_or_else(|| f.with_extension(format.extension()))
+        })
+        .collect();
+    let nest = shared_dir_nests(c.extract_attachments.as_ref(), &outputs);
+    let jobs: Vec<Job> = files
+        .into_iter()
+        .enumerate()
+        .map(|(i, input)| Job {
+            input,
+            extract_dir: concrete_extract(
+                c.extract_attachments.as_ref(),
+                &outputs[i],
+                nest.as_ref().map(|n| n[i].as_path()),
+            ),
+            output: Some(outputs[i].clone()),
+        })
+        .collect();
+    run_jobs(&jobs, &opts, None, false, 0, 0)
+}
+
+fn convert_dirs(
+    format: Format,
+    c: &CommonOpts,
+    opts: ConvertOptions,
+    dirs: Vec<PathBuf>,
+) -> ExitCode {
+    let Some(out_root) = c.output.as_deref() else {
+        return usage_error("--output is required when converting a directory");
+    };
+    if let Err(msg) = prepare_output_dir(out_root) {
+        return usage_error(&msg);
+    }
+    let spec = c.extract_attachments.as_ref();
+    let mut pending = Vec::new();
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    let prefix = dirs.len() > 1;
+    for dir in &dirs {
+        match collect_eml(dir, c.recursive) {
+            Ok(found) => {
+                skipped += found.skipped_symlinks;
+                for (path, err) in found.errors {
+                    failed += 1;
+                    eprintln!("Error: {}: {err}", path.display());
+                }
+                for eml in found.files {
+                    let rel = eml.strip_prefix(dir).unwrap_or(eml.as_path());
+                    let mut rel_out = if prefix {
+                        PathBuf::from(dir.file_name().unwrap_or_default()).join(rel)
+                    } else {
+                        rel.to_path_buf()
+                    };
+                    rel_out = safe_rel(&rel_out);
+                    if rel_out.as_os_str().is_empty() {
+                        rel_out.push("message.eml");
+                    }
+                    let output = out_root.join(&rel_out).with_extension(format.extension());
+                    pending.push((eml, output, rel_out));
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("Error: {}: {e}", dir.display());
+            }
+        }
+    }
+    // One email writes straight into DIR. Several share DIR, so each gets a
+    // subdirectory named from its path (`sub/a` for `sub/a.eml`).
+    let nest = user_extract_dir(spec) && pending.len() > 1;
+    let jobs: Vec<Job> = pending
+        .into_iter()
+        .map(|(input, output, rel_out)| {
+            let sub = safe_rel(&rel_out.with_extension(""));
+            Job {
+                input,
+                extract_dir: concrete_extract(spec, &output, nest.then_some(sub.as_path())),
+                output: Some(output),
+            }
+        })
+        .collect();
+    run_jobs(&jobs, &opts, Some(out_root), true, failed, skipped)
+}
+
+fn run_jobs(
+    jobs: &[Job],
+    base: &ConvertOptions,
+    make_parents: Option<&Path>,
+    summarize: bool,
+    mut failed: usize,
+    skipped: usize,
+) -> ExitCode {
     let mut renderer = None;
-    if format != Format::Html {
-        match Renderer::new(RenderOptions {
-            allow_remote,
-            backend: c.backend,
-            ..Default::default()
-        }) {
+    if base.format != Format::Html && !jobs.is_empty() {
+        match Renderer::new(base.render_options()) {
             Ok(r) => renderer = Some(r),
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -205,24 +368,37 @@ pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
             }
         }
     }
-    let mut failed = 0;
-    let mut left_out = 0;
-    for f in &c.files {
-        match convert(f, c.output.as_deref(), &opts, renderer.as_mut()) {
-            Ok(out) => {
-                println!("{} -> {}", f.display(), out.display());
-                if !allow_remote && crate::convert::has_remote_content(f) {
+    let mut ok = 0usize;
+    let mut left_out = 0usize;
+    for job in jobs {
+        if let (Some(root), Some(output)) = (make_parents, job.output.as_deref())
+            && let Err(e) = ensure_parent_within(root, output)
+        {
+            failed += 1;
+            eprintln!("Error: {}: {e}", job.input.display());
+            continue;
+        }
+        let mut opts = base.clone();
+        opts.extract_dir.clone_from(&job.extract_dir);
+        match convert(&job.input, job.output.as_deref(), &opts, renderer.as_mut()) {
+            Ok(done) => {
+                ok += 1;
+                println!("{} -> {}", job.input.display(), done.path.display());
+                for attachment in &done.attachments {
+                    println!("attachment {}", attachment.display());
+                }
+                if !base.allow_remote && crate::convert::has_remote_content(&job.input) {
                     left_out += 1;
                 }
             }
             Err(e) => {
                 failed += 1; // keep going: one bad file shouldn't stop a batch
-                eprintln!("Error: {}: {e}", f.display());
+                eprintln!("Error: {}: {e}", job.input.display());
             }
         }
     }
     if left_out > 0 {
-        let which = if c.files.len() == 1 {
+        let which = if jobs.len() == 1 {
             "This email has".to_string()
         } else {
             format!("{left_out} of these emails have")
@@ -231,10 +407,215 @@ pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
             "Note: {which} images on the web, which were left out because of --no-remote-images."
         );
     }
+    if summarize {
+        if jobs.is_empty() && failed == 0 {
+            eprintln!("Note: no .eml files found.");
+        }
+        if skipped == 1 {
+            eprintln!("Note: skipped 1 symlink; links are not followed.");
+        } else if skipped > 1 {
+            eprintln!("Note: skipped {skipped} symlinks; links are not followed.");
+        }
+        eprintln!("converted {ok}, failed {failed}");
+    }
     if failed > 0 {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// A symlink the user named is a file (read through it, as before) unless it
+/// points at a directory, which is not walked.
+fn group_inputs(paths: &[PathBuf]) -> std::result::Result<Inputs, String> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    for path in paths {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() && path.is_dir() => {
+                return Err(format!("refusing to follow symlink: {}", path.display()));
+            }
+            Ok(meta) if meta.is_dir() => dirs.push(path.clone()),
+            _ => files.push(path.clone()),
+        }
+    }
+    if !dirs.is_empty() && !files.is_empty() {
+        return Err("pass .eml files or directories, not both".to_string());
+    }
+    if dirs.is_empty() {
+        Ok(Inputs::Files(files))
+    } else {
+        Ok(Inputs::Dirs(dirs))
+    }
+}
+
+fn prepare_output_dir(path: &Path) -> std::result::Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(format!("refusing to follow symlink: {}", path.display()))
+        }
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err("--output must be a directory when converting a directory".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            create_dir_all_nofollow(path).map_err(|err| err.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn ensure_parent_within(root: &Path, file: &Path) -> crate::Result<()> {
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    create_dir_all_nofollow(parent)?;
+    let root = std::fs::canonicalize(root)?;
+    let parent = std::fs::canonicalize(parent)?;
+    if parent.starts_with(&root) {
+        Ok(())
+    } else {
+        Err(crate::Error::Io(std::io::Error::other(format!(
+            "refusing to write outside {}",
+            root.display()
+        ))))
+    }
+}
+
+struct Collected {
+    files: Vec<PathBuf>,
+    skipped_symlinks: usize,
+    errors: Vec<(PathBuf, String)>,
+}
+
+fn collect_eml(dir: &Path, recursive: bool) -> crate::Result<Collected> {
+    let mut files = Vec::new();
+    let mut skipped_symlinks = 0usize;
+    let mut errors = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let entries = match std::fs::read_dir(&current) {
+            Ok(entries) => entries,
+            Err(e) => {
+                errors.push((current, e.to_string()));
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    errors.push((current.clone(), e.to_string()));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let ft = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    errors.push((path, e.to_string()));
+                    continue;
+                }
+            };
+            if ft.is_symlink() {
+                let looks_like_mail =
+                    eml_extension(&path) || std::fs::metadata(&path).is_ok_and(|m| m.is_dir());
+                if looks_like_mail {
+                    skipped_symlinks += 1;
+                }
+                continue;
+            }
+            if ft.is_dir() {
+                if recursive {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if ft.is_file() && eml_extension(&path) {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(Collected {
+        files,
+        skipped_symlinks,
+        errors,
+    })
+}
+
+fn eml_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("eml"))
+}
+
+/// Drop `..` and anything else that is not a normal path component.
+fn safe_rel(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        if let std::path::Component::Normal(part) = component {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// `-` is the flag's missing value: write beside the output, not into a directory named `-`.
+fn beside_marker(dir: &Path) -> bool {
+    dir.as_os_str() == "-"
+}
+
+fn user_extract_dir(flag: Option<&PathBuf>) -> bool {
+    flag.is_some_and(|dir| !beside_marker(dir))
+}
+
+fn beside_attachments(output: &Path) -> PathBuf {
+    let mut name = output.file_stem().unwrap_or_default().to_os_string();
+    name.push("_attachments");
+    output.with_file_name(name)
+}
+
+/// When several emails share one `--extract-attachments DIR`, each gets a
+/// subdirectory so two `report.pdf` attachments cannot land on the same path.
+fn shared_dir_nests(flag: Option<&PathBuf>, outputs: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    if !user_extract_dir(flag) || outputs.len() < 2 {
+        return None;
+    }
+    let stems: Vec<PathBuf> = outputs
+        .iter()
+        .map(|o| PathBuf::from(o.file_stem().unwrap_or_default()))
+        .collect();
+    Some(disambiguate(stems))
+}
+
+fn disambiguate(keys: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut counts: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    for key in &keys {
+        *counts.entry(key.clone()).or_insert(0) += 1;
+    }
+    let mut seen: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    keys.into_iter()
+        .map(|key| {
+            if counts.get(&key).copied().unwrap_or(0) <= 1 {
+                return key;
+            }
+            let n = seen.entry(key.clone()).or_insert(0);
+            *n += 1;
+            let mut name = key.into_os_string();
+            name.push(format!("-{n}"));
+            PathBuf::from(name)
+        })
+        .collect()
+}
+
+fn concrete_extract(flag: Option<&PathBuf>, output: &Path, nest: Option<&Path>) -> Option<PathBuf> {
+    let dir = flag?;
+    if beside_marker(dir) {
+        return Some(beside_attachments(output));
+    }
+    match nest {
+        Some(nest) if !nest.as_os_str().is_empty() => Some(dir.join(nest)),
+        _ => Some(dir.clone()),
     }
 }
 

@@ -1,7 +1,7 @@
 //! Filesystem helpers that keep the email private while it is being rendered.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use tempfile::TempDir;
 
@@ -46,9 +46,136 @@ pub fn reject_symlink(path: &Path) -> Result<()> {
 }
 
 /// Write an output file, refusing symlinks at the destination.
+///
+/// An existing regular file is replaced. That is the conversion overwrite
+/// policy; extracted attachments use [`write_exclusive`] instead.
 pub fn write_output(path: &Path, data: &[u8]) -> Result<()> {
     reject_symlink(path)?;
     std::fs::write(path, data)?;
+    Ok(())
+}
+
+/// Create a new file as mode 0600. An existing file or a symlink is left as it is.
+pub fn write_exclusive(path: &Path, data: &[u8]) -> Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(Error::Io(std::io::Error::other(format!(
+                "refusing to write through symlink: {}",
+                path.display()
+            ))));
+        }
+        return Err(Error::Io(std::io::Error::other(format!(
+            "refusing to overwrite {}",
+            path.display()
+        ))));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+        // The metadata check above is racy; O_NOFOLLOW covers the gap.
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = match opts.open(path) {
+        Ok(file) => file,
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(Error::Io(std::io::Error::other(format!(
+                "refusing to write through symlink: {}",
+                path.display()
+            ))));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(Error::Io(std::io::Error::other(format!(
+                "refusing to overwrite {}",
+                path.display()
+            ))));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    file.write_all(data)?;
+    Ok(())
+}
+
+fn io_other(msg: String) -> Error {
+    Error::Io(std::io::Error::other(msg))
+}
+
+/// Create every missing directory in `path`, refusing `..` and existing symlinks.
+///
+/// `create_dir_all` would follow a symlink already on the path and write outside
+/// the directory the caller named.
+pub fn create_dir_all_nofollow(path: &Path) -> Result<()> {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(io_other(format!(
+            "refusing to create a directory via ..: {}",
+            path.display()
+        )));
+    }
+    let mut cur = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
+            Component::RootDir => cur.push(component),
+            Component::CurDir => continue,
+            Component::ParentDir => unreachable!("rejected above"),
+            Component::Normal(part) => cur.push(part),
+        }
+        if cur.as_os_str().is_empty() {
+            continue;
+        }
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(io_other(format!(
+                    "refusing to follow symlink: {}",
+                    cur.display()
+                )));
+            }
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(io_other(format!("not a directory: {}", cur.display())));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&cur)?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Create `path` as a directory, mode 0700 when this call creates it.
+///
+/// An existing real directory is used as-is (its mode is left alone). A symlink
+/// is refused even when it points at a directory.
+pub fn create_private_dir(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(io_other(format!(
+                "refusing to follow symlink: {}",
+                path.display()
+            )));
+        }
+        Ok(meta) if meta.is_dir() => return Ok(()),
+        Ok(_) => {
+            return Err(io_other(format!("not a directory: {}", path.display())));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        create_dir_all_nofollow(parent)?;
+    }
+    std::fs::create_dir(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(())
 }
 
@@ -80,6 +207,45 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(write_output(&link, b"clobber").is_err());
+        assert!(write_exclusive(&link, b"clobber").is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn exclusive_write_does_not_replace_a_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.txt");
+        write_exclusive(&path, b"first").unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(write_exclusive(&path, b"second").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+    }
+
+    #[test]
+    fn create_dir_refuses_dotdot_and_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let err = create_dir_all_nofollow(&dir.path().join("a").join("..").join("b")).unwrap_err();
+        assert!(err.to_string().contains(".."), "{err}");
+        assert!(!dir.path().join("a").exists());
+
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = create_dir_all_nofollow(&link.join("child")).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert!(!real.join("child").exists());
+
+        let created = dir.path().join("fresh").join("leaf");
+        create_private_dir(&created).unwrap();
+        assert_eq!(
+            std::fs::metadata(&created).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
     }
 }

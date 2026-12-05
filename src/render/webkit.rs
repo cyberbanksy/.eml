@@ -25,9 +25,15 @@ use objc2_web_kit::{
 };
 
 use super::{Backend, BackendInfo, RenderFormat, RenderOptions, check_image_height};
+
+/// WebKit's paginated print path (`NSPrintOperation`) blocks forever in a CLI,
+/// so a PDF stays one page as tall as the email.
+const PAGE_NOTE: &str = "Note: WebKit writes one page as tall as the email and ignores \
+     --page-size and --orientation. Use --backend chrome or --backend firefox for a fixed paper size.";
 use crate::error::{Error, Result};
 use crate::fsutil::{private_tempdir, write_output};
 use crate::html::{FRAME_STATE_SCRIPT, RESIZE_SCRIPT};
+use crate::page::PdfPage;
 
 const WIDTH: f64 = 800.0;
 const INITIAL_HEIGHT: f64 = 600.0;
@@ -490,6 +496,13 @@ fn encode_image(image: &NSImage, fmt: RenderFormat, quality: u8) -> Result<Vec<u
         .ok_or_else(|| backend_err("cannot encode WebKit snapshot"))
 }
 
+fn note_page_ignored(fmt: RenderFormat, page: PdfPage) {
+    if fmt == RenderFormat::Pdf && page != PdfPage::default() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| eprintln!("{PAGE_NOTE}"));
+    }
+}
+
 impl Backend for WebKitBackend {
     fn info(&self) -> BackendInfo {
         BackendInfo {
@@ -503,6 +516,7 @@ impl Backend for WebKitBackend {
     }
 
     fn render(&mut self, html: &str, output: &Path, fmt: RenderFormat, quality: u8) -> Result<()> {
+        note_page_ignored(fmt, self.opts.page);
         self.load(html)?;
 
         self.wait_for_frame();

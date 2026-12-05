@@ -20,7 +20,8 @@ prefer to stay anonymous.
 
 In scope: anything a crafted email can do beyond producing its own rendering, e.g.
 fetching remote content with `--no-remote-images`, reading local files, running script
-in the header frame, spoofing the header block, writing outside the output path, or
+in the header frame, spoofing the header block, writing outside the output path
+(including via an attachment file name or a symlink in the output directory), or
 forging a PDF that `doteml verify` accepts.
 
 ## Verifying a release

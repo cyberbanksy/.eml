@@ -19,7 +19,9 @@ fn simple_to_pdf() {
     let (d, p) = simple_eml();
     let out = d.path().join("output.pdf");
     assert_eq!(
-        convert(&p, Some(&out), &opts(Format::Pdf), None).unwrap(),
+        convert(&p, Some(&out), &opts(Format::Pdf), None)
+            .unwrap()
+            .path,
         out
     );
     assert_eq!(magic(&out, 5), b"%PDF-");
@@ -53,7 +55,7 @@ fn legoland_to_pdf() {
 #[test]
 fn default_output_path() {
     let (_d, p) = simple_eml();
-    let out = convert(&p, None, &opts(Format::Pdf), None).unwrap();
+    let out = convert(&p, None, &opts(Format::Pdf), None).unwrap().path;
     assert_eq!(out, p.with_extension("pdf"));
     assert!(out.exists());
 }
@@ -93,7 +95,7 @@ fn legoland_to_jpg() {
 #[test]
 fn default_jpg_path() {
     let (_d, p) = simple_eml();
-    let out = convert(&p, None, &opts(Format::Jpg), None).unwrap();
+    let out = convert(&p, None, &opts(Format::Jpg), None).unwrap().path;
     assert_eq!(out, p.with_extension("jpg"));
     assert!(out.exists());
 }
@@ -129,7 +131,7 @@ fn legoland_pdf_has_all_text() {
 #[test]
 fn default_png_path() {
     let (_d, p) = simple_eml();
-    let out = convert(&p, None, &opts(Format::Png), None).unwrap();
+    let out = convert(&p, None, &opts(Format::Png), None).unwrap().path;
     assert_eq!(out, p.with_extension("png"));
     assert!(out.exists());
 }
@@ -160,7 +162,7 @@ fn legoland_to_html() {
 #[test]
 fn default_html_path() {
     let (_d, p) = simple_eml();
-    let out = convert(&p, None, &opts(Format::Html), None).unwrap();
+    let out = convert(&p, None, &opts(Format::Html), None).unwrap().path;
     assert_eq!(out, p.with_extension("html"));
 }
 

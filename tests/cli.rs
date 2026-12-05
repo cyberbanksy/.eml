@@ -328,3 +328,347 @@ fn cli_no_note_without_web_images() {
         .success()
         .stderr(contains("Note:").not());
 }
+
+fn write_min_eml(path: &std::path::Path, subject: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(
+        path,
+        format!(
+            "From: a@example.com\r\nSubject: {subject}\r\n\
+             MIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\n{subject}\r\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn help_lists_page_size_attachments_and_recursive() {
+    doteml()
+        .args(["convert", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("--page-size"))
+        .stdout(contains("--orientation"))
+        .stdout(contains("--extract-attachments"))
+        .stdout(contains("--recursive"))
+        .stdout(contains("directory"));
+}
+
+#[test]
+fn unknown_page_size_is_usage_error() {
+    let (_d, p) = simple_eml();
+    doteml()
+        .args(["--page-size", "tabloid"])
+        .arg(&p)
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn folder_converts_tree_and_skips_non_eml() {
+    let d = tempfile::tempdir().unwrap();
+    let input = d.path().join("in");
+    write_min_eml(&input.join("a.eml"), "alpha");
+    write_min_eml(&input.join("sub").join("b.eml"), "beta");
+    std::fs::write(input.join("notes.txt"), "not mail").unwrap();
+    let out = d.path().join("out");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .assert()
+        .success()
+        .stdout(contains("a.eml ->"))
+        .stderr(contains("converted 1, failed 0"));
+    assert!(out.join("a.html").is_file());
+    assert!(!out.join("sub").exists());
+
+    doteml()
+        .args(["-f", "html", "--recursive", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .assert()
+        .success()
+        .stderr(contains("converted 2, failed 0"));
+    assert!(out.join("sub").join("b.html").is_file());
+    assert!(!out.join("notes.html").exists());
+}
+
+#[test]
+fn folder_continues_past_a_bad_file() {
+    let d = tempfile::tempdir().unwrap();
+    let input = d.path().join("in");
+    write_min_eml(&input.join("good.eml"), "ok");
+    let bad = input.join("big.eml");
+    std::fs::create_dir_all(&input).unwrap();
+    let file = std::fs::File::create(&bad).unwrap();
+    file.set_len(doteml::convert::MAX_EML_BYTES + 1).unwrap();
+    let out = d.path().join("out");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .assert()
+        .code(1)
+        .stderr(contains("converted 1, failed 1"))
+        .stderr(contains("big.eml"));
+    assert!(out.join("good.html").is_file());
+    assert!(!out.join("big.html").exists());
+}
+
+#[test]
+fn two_directories_keep_their_names() {
+    let d = tempfile::tempdir().unwrap();
+    let a = d.path().join("inbox");
+    let b = d.path().join("archive");
+    write_min_eml(&a.join("m.eml"), "inbox");
+    write_min_eml(&b.join("m.eml"), "archive");
+    let out = d.path().join("out");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&a)
+        .arg(&b)
+        .assert()
+        .success()
+        .stderr(contains("converted 2, failed 0"));
+    assert!(out.join("inbox").join("m.html").is_file());
+    assert!(out.join("archive").join("m.html").is_file());
+    assert!(!out.join("m.html").exists());
+}
+
+#[test]
+fn folder_requires_a_directory_output() {
+    let d = tempfile::tempdir().unwrap();
+    let input = d.path().join("in");
+    write_min_eml(&input.join("a.eml"), "alpha");
+    doteml()
+        .args(["-f", "html"])
+        .arg(&input)
+        .assert()
+        .code(2)
+        .stderr(contains("--output is required"));
+    let file = d.path().join("not-a-dir");
+    std::fs::write(&file, "x").unwrap();
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&file)
+        .arg(&input)
+        .assert()
+        .code(2);
+    doteml()
+        .args(["-f", "html", "--recursive"])
+        .arg(d.path().join("a.eml"))
+        .assert()
+        .code(2)
+        .stderr(contains("--recursive"));
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_does_not_follow_symlinks() {
+    let d = tempfile::tempdir().unwrap();
+    let input = d.path().join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    let outside = d.path().join("secret.eml");
+    write_min_eml(&outside, "secret");
+    std::os::unix::fs::symlink(&outside, input.join("link.eml")).unwrap();
+    let out = d.path().join("out");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .assert()
+        .success()
+        .stderr(contains("skipped 1 symlink"))
+        .stderr(contains("converted 0, failed 0"));
+    assert!(!out.join("link.html").exists());
+
+    let linked_dir = d.path().join("linked");
+    std::os::unix::fs::symlink(&input, &linked_dir).unwrap();
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&linked_dir)
+        .assert()
+        .code(2)
+        .stderr(contains("symlink"));
+
+    // A symlink already inside the output directory must not receive a file.
+    let elsewhere = d.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, out.join("nested")).unwrap();
+    write_min_eml(&input.join("nested").join("c.eml"), "cee");
+    doteml()
+        .args(["-f", "html", "--recursive", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .assert()
+        .code(1)
+        .stderr(contains("symlink"));
+    assert!(!elsewhere.join("c.html").exists());
+}
+
+#[test]
+fn missing_input_is_usage_error() {
+    doteml()
+        .args(["-f", "html"])
+        .assert()
+        .code(2)
+        .stderr(contains("required"));
+}
+
+#[test]
+fn extract_flag_does_not_swallow_the_only_path() {
+    let (d, p) = simple_eml();
+    let out = d.path().join("out.html");
+    doteml()
+        .args(["-f", "html", "--extract-attachments"])
+        .arg(&p)
+        .arg("-o")
+        .arg(&out)
+        .assert()
+        .success();
+    assert!(out.is_file());
+    assert!(!d.path().join("out_attachments").exists());
+}
+
+#[test]
+fn extract_attachments_sanitizes_and_refuses_overwrite() {
+    let d = tempfile::tempdir().unwrap();
+    let eml = d.path().join("msg.eml");
+    std::fs::write(
+        &eml,
+        "From: a@example.com\r\nSubject: att\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n\
+         --B\r\nContent-Type: text/plain\r\n\r\nbody\r\n\
+         --B\r\nContent-Type: image/png\r\nContent-ID: <logo>\r\n\
+         Content-Disposition: inline; filename=\"logo.png\"\r\n\r\nPNG\r\n\
+         --B\r\nContent-Type: text/plain\r\n\
+         Content-Disposition: attachment; filename=\"../../etc/passwd\"\r\n\r\n\
+         secret-bytes\r\n\
+         --B\r\nContent-Type: text/plain\r\n\
+         Content-Disposition: attachment; filename=\"CON.txt\"\r\n\r\n\
+         device\r\n\
+         --B--\r\n",
+    )
+    .unwrap();
+    let out = d.path().join("msg.html");
+    doteml()
+        .args(["-f", "html", "--extract-attachments", "-o"])
+        .arg(&out)
+        .arg(&eml)
+        .assert()
+        .success()
+        .stdout(contains("attachment "));
+    let dir = d.path().join("msg_attachments");
+    assert_eq!(std::fs::read(dir.join("passwd")).unwrap(), b"secret-bytes");
+    assert_eq!(std::fs::read(dir.join("_CON.txt")).unwrap(), b"device");
+    assert!(!dir.join("logo.png").exists());
+    assert!(!d.path().join("etc").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.join("passwd"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    std::fs::write(dir.join("passwd"), b"keep").unwrap();
+    doteml()
+        .args(["-f", "html", "--extract-attachments", "-o"])
+        .arg(&out)
+        .arg(&eml)
+        .assert()
+        .code(1)
+        .stderr(contains("refusing to overwrite"));
+    assert_eq!(std::fs::read(dir.join("passwd")).unwrap(), b"keep");
+}
+
+#[test]
+fn extract_attachments_dir_stays_inside_and_nests_a_batch() {
+    let d = tempfile::tempdir().unwrap();
+    let a = d.path().join("a.eml");
+    let b = d.path().join("b.eml");
+    for (path, name) in [(&a, "a"), (&b, "b")] {
+        std::fs::write(
+            path,
+            format!(
+                "From: a@example.com\r\nSubject: {name}\r\nMIME-Version: 1.0\r\n\
+                 Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n\
+                 --B\r\nContent-Type: text/plain\r\n\r\nbody\r\n\
+                 --B\r\nContent-Type: text/plain\r\n\
+                 Content-Disposition: attachment; filename=\"note.txt\"\r\n\r\n\
+                 {name}\r\n\
+                 --B--\r\n"
+            ),
+        )
+        .unwrap();
+    }
+    let atts = d.path().join("atts");
+    doteml()
+        .args(["-f", "html", "--extract-attachments"])
+        .arg(&atts)
+        .arg(&a)
+        .arg(&b)
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read(atts.join("a").join("note.txt")).unwrap(),
+        b"a"
+    );
+    assert_eq!(
+        std::fs::read(atts.join("b").join("note.txt")).unwrap(),
+        b"b"
+    );
+}
+
+#[test]
+fn default_pdf_is_letter_and_a4_landscape_changes_it() {
+    let (d, p) = simple_eml();
+    let letter = d.path().join("letter.pdf");
+    doteml()
+        .args(["--backend", "chrome", "-o"])
+        .arg(&letter)
+        .arg(&p)
+        .assert()
+        .success();
+    let (w, h) = pdf_media_box(&letter);
+    assert!(
+        (w - 612.0).abs() < 2.0 && (h - 792.0).abs() < 2.0,
+        "default page {w}x{h}, expected US Letter 612x792"
+    );
+
+    let a4 = d.path().join("a4.pdf");
+    doteml()
+        .args([
+            "--backend",
+            "chrome",
+            "--page-size",
+            "a4",
+            "--orientation",
+            "landscape",
+            "-o",
+        ])
+        .arg(&a4)
+        .arg(&p)
+        .assert()
+        .success();
+    let (w, h) = pdf_media_box(&a4);
+    let expect_w = 297.0 / 25.4 * 72.0;
+    let expect_h = 210.0 / 25.4 * 72.0;
+    assert!(
+        (w - expect_w).abs() < 2.0 && (h - expect_h).abs() < 2.0,
+        "a4 landscape {w}x{h}, expected {expect_w}x{expect_h}"
+    );
+}

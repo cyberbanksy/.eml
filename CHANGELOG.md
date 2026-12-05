@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `--page-size letter|a4|legal|a3|a5` and `--orientation portrait|landscape` for PDF output. The default is still US Letter portrait. WebKit keeps writing one page as tall as the email and says so when another size is requested; Chrome and Firefox paginate.
+- `--extract-attachments [DIR]` writes non-inline attachments beside the output, or into `DIR`. File names from the email are reduced to a single safe component. New files are mode 0600 and are not written through a symlink or over an existing file.
+- A directory of `.eml` files can be converted with `doteml INPUT_DIR -o OUTPUT_DIR` and optional `--recursive`. Failures are reported, the rest continue, and the exit code is non-zero if any failed.
+- A container image, published to `ghcr.io/cyberbanksy/doteml` when a release is tagged, with headless Chromium. It runs as a non-root user.
+
+### Security
+
+- Extracted attachment names cannot leave the destination directory. The container disables Chromium's process sandbox (`DOTEML_CHROME_NO_SANDBOX=1`) because Docker's default seccomp profile blocks the user namespaces that sandbox needs; page scripts stay off and the fetch policy is unchanged.
+
 ## 0.2.6 - 2026-12-03
 
 ### Added
