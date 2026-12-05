@@ -1,59 +1,57 @@
-<div align="center">
+# doteml
 
-# .eml
-
-**Turn `.eml` files into PDF, PNG, JPG, or HTML — from the terminal or a right-click. One small binary.**
+Convert `.eml` files to PDF, PNG, JPG, or HTML.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/cyberbanksy/.eml/ci.yml?branch=main&style=flat-square)](https://github.com/cyberbanksy/.eml/actions)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/cyberbanksy/.eml/badge)](https://scorecard.dev/viewer/?uri=github.com/cyberbanksy/.eml)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16365/badge)](https://www.bestpractices.dev/projects/16365)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-</div>
+doteml reads an `.eml` file and writes a PDF. It also writes PNG, JPG, and HTML. Use it for eml to pdf or email to pdf, from the terminal or a right-click menu. It is one Rust binary. macOS uses built-in WebKit. Windows uses built-in Edge. Linux needs Chrome, Chromium, Edge, Brave, or Firefox.
 
----
-
-- **Self-verifying PDFs** — the original `.eml` is embedded inside the PDF with its SHA-256, and `doteml verify` proves the two still match.
-- **Nothing else to install** — a single Rust binary. Renders with the engine your OS already has: WebKit on macOS, Edge on Windows, Chrome/Chromium on Linux.
-- **Safe to open** — JavaScript off and redirects stripped. Web images load so the PDF looks like the email did in your mail app; add `--no-remote-images` for a PDF that contacts nothing and keeps tracking pixels from firing.
-- **Right-click on every OS** — Finder Quick Action, Windows *Send to*, Linux *Open With*.
-- **Faithful** — real browser engines, so marketing-grade HTML email looks the way it did in your inbox.
+Each PDF stores the original `.eml` and its SHA-256. `doteml verify` checks that the file inside the PDF still matches that hash, and that the headers printed on the page match the email.
 
 ## Install
 
-**macOS / Linux**
+### macOS and Linux
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/cyberbanksy/.eml/releases/latest/download/doteml-installer.sh | sh
 ```
 
-**Homebrew** (one line: adds the tap, trusts it, installs, and on macOS adds the right-click Quick Action)
+### Homebrew
+
+This line adds the tap, trusts it, installs doteml, and on macOS adds the right-click Quick Action:
 
 ```bash
 brew tap cyberbanksy/eml https://github.com/cyberbanksy/.eml && brew trust cyberbanksy/eml && brew install doteml && doteml doctor
 ```
 
-Homebrew 7 refuses to install from a third-party tap until you trust it, which is what `brew trust` does. To update later: `brew upgrade doteml`.
+Homebrew 7 will not install from a third-party tap until you trust it. That is what `brew trust` does. To update later: `brew upgrade doteml`.
 
-**Windows** — download the MSI from the [latest release](https://github.com/cyberbanksy/.eml/releases/latest), or:
+### Windows
+
+Download the MSI from the [latest release](https://github.com/cyberbanksy/.eml/releases/latest), or:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/cyberbanksy/.eml/releases/latest/download/doteml-installer.ps1 | iex"
 ```
 
-**From crates.io** (Rust 1.88+): `cargo install doteml`
+### crates.io
 
-Then run `doteml doctor` to confirm a rendering engine was found. On macOS that first run also adds the Finder Quick Action: right-click an `.eml` file → **Quick Actions** → **Convert EML to PDF**.
+Rust 1.88 or newer: `cargo install doteml`
 
-<details>
-<summary>Notes</summary>
+Then run `doteml doctor`. It reports whether a rendering engine was found. On macOS, that first run also adds the Finder Quick Action. Right-click an `.eml` file, open Quick Actions, and choose **Convert EML to PDF**.
 
-- **Linux** builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, or later).
-- **macOS** archives downloaded with a browser are quarantined by Gatekeeper ("cannot be opened because the developer cannot be verified"). The installer script and Homebrew are not. To clear a downloaded binary: `xattr -d com.apple.quarantine doteml`.
-- **Verifying a download**: every release archive carries a GitHub build-provenance attestation (`gh attestation verify <archive> --repo cyberbanksy/.eml`) and a CycloneDX SBOM. See [SECURITY.md](SECURITY.md).
-- If the right-click action doesn't show up, run `doteml doctor --fix`.
+### Notes
 
-</details>
+Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, or later).
+
+macOS archives downloaded in a browser are quarantined by Gatekeeper ("cannot be opened because the developer cannot be verified"). The installer script and Homebrew are not. To clear a downloaded binary: `xattr -d com.apple.quarantine doteml`.
+
+Every release archive has a GitHub build-provenance attestation and a CycloneDX SBOM. Check one with `gh attestation verify <archive> --repo cyberbanksy/.eml`. See [SECURITY.md](SECURITY.md).
+
+If the right-click action does not show up, run `doteml doctor --fix`.
 
 ## Usage
 
@@ -68,70 +66,6 @@ doteml verify message.pdf       # check the PDF against the email embedded in it
 
 `eml2pdf`, `eml2png`, `eml2jpg`, and `eml2html` are installed as shortcuts.
 
-## Self-verifying PDFs
-
-Every PDF carries:
-
-- the **original `.eml`** as an attachment (visible in Acrobat, Preview, and `pdfdetach`),
-- its **SHA-256** and size in the document properties,
-- the email's **From, To, Cc, Date, and Message-ID** in the document properties, and printed on the page.
-
-```text
-$ doteml verify legoland.pdf
-legoland.pdf
-  embedded:   legoland.eml (39,005 bytes)
-  sha256:     41beb691…3e1868 recorded
-              41beb691…3e1868 computed  OK
-  From:       LEGOLAND® California Resort <california@email.legoland.com>  OK
-  Date:       Sun, 01 Nov 2026 16:46:52 -0600  OK
-  Message-ID: <c0271ae6-…@fra3s50mta0889.xt.local>  OK
-VERIFIED: the PDF carries its source email unchanged.
-```
-
-`--extract <path>` writes the embedded `.eml` back out; `--json` prints a machine-readable report. Exit codes: `0` verified, `1` mismatch, `2` not a doteml PDF.
-
-What this proves: the PDF, the email inside it, and the headers it shows are consistent with each other, which catches corruption and naive edits. It is not a signature — someone can always regenerate a consistent PDF from a different email.
-
-The header block at the top of the page is written by doteml from the parsed headers. The message body is rendered below it in an isolated, script-free frame, so nothing in the email can draw over the header or restyle it. Anything the email itself says — including a fake "From:" line in its body — appears below that block.
-
-## Rendering engines
-
-| OS | Default engine | Needs |
-|----|----------------|-------|
-| **macOS** | WebKit (built in) | nothing |
-| **Windows** | Microsoft Edge (built in) | nothing |
-| **Linux** | Chrome, Chromium, Edge, or Brave | one of those, version 110+ (or Firefox 140+) |
-
-With WebKit, a PDF is one page as tall as the email (no awkward page breaks); use `--backend chrome` for US Letter pages. `doteml doctor` shows which engine it found. Force one with `--backend chrome` or `--backend webkit` (or `DOTEML_BACKEND`), and point at a specific browser with `DOTEML_BROWSER=/path/to/chrome`. HTML output needs no engine. On a Mac without a logged-in GUI session (SSH, launchd), WebKit is unavailable and doteml falls back to Chrome automatically.
-
-**Firefox.** `--backend firefox` (or `gecko`) renders with Firefox 140+ or another Gecko browser (Firefox ESR, Developer Edition, Nightly, LibreWolf), over WebDriver BiDi in a throwaway headless profile with page scripts off. Point at a specific one with `DOTEML_FIREFOX=/path/to/firefox`. PDFs are US Letter pages, as with Chrome. When no Chrome-family browser is installed, `auto` uses Firefox. Firefox has no private pipe, so while it runs it listens on a random port on 127.0.0.1; doteml takes the browser's only WebDriver session as soon as the port opens, so no other program can drive it. The Snap package of Firefox may not be able to read doteml's temporary profile; if it fails to start, use Mozilla's own build or apt package.
-
-Inputs larger than 100 MB are refused, and inline images over 25 MB are left out, to keep memory use bounded.
-
-## Right-click integration
-
-On macOS the Quick Action is added automatically the first time you run doteml (any command, e.g. `doteml doctor`). It's added only once: after `doteml uninstall` it stays removed. Set `DOTEML_NO_AUTO_INSTALL=1` to turn this off. If it doesn't show up, run `doteml doctor --fix`. On Windows and Linux, or to add it back:
-
-```bash
-doteml install     # remove with: doteml uninstall
-```
-
-| OS | Where it appears |
-|----|------------------|
-| **macOS** | Right-click → Quick Actions → **Convert EML to PDF** |
-| **Windows** | Right-click → Send to → **Convert EML to PDF** (no admin needed) |
-| **Linux** | Right-click → Open With → **Convert EML to PDF** |
-
-The action runs this binary by its full path, so it works even when `doteml` isn't on Finder's or Explorer's `PATH`.
-
-The right-click action loads the email's web images, so the PDF looks the way the email did in your mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml --no-remote-images` from the terminal. A Quick Action installed by doteml 0.2.4 or earlier is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
-
-## What's preserved
-
-Every output starts with a header block: **Subject, From, To, Cc, Bcc, Reply-To, Date, Message-ID**, and a list of attachments (name and size). Inline `cid:` images are embedded. Headers are shown as written in the email, except that Unicode direction-override characters (used to disguise addresses) are removed from the display.
-
-Attachments other than the email itself aren't rendered — keep the `.eml` (or extract it from the PDF) if you need them.
-
 ## Options
 
 ```text
@@ -145,7 +79,95 @@ doteml [OPTIONS] <FILES>...
   -V, --version / -h, --help
 ```
 
-A failed file is reported and the batch continues; the exit code is non-zero if anything failed.
+A failed file is reported and the batch continues. The exit code is non-zero if anything failed.
+
+`--remote-images` is still accepted. It changes nothing, because web images already load.
+
+## Output
+
+Every file starts with a header block: Subject, From, To, Cc, Bcc, Reply-To, Date, Message-ID, and a list of attachments (name and size). Inline `cid:` images are embedded. Headers are shown as written in the email, except that Unicode direction-override characters are removed from the display. Those characters are used to disguise addresses.
+
+The header block is written by doteml from the parsed headers. The message body is rendered below it, in a frame with scripts off, so the email cannot draw over the header or restyle it. Anything the email itself says, including a fake "From:" line in the body, appears below that block.
+
+Attachments other than the email itself are not rendered. Keep the `.eml`, or extract it from the PDF, if you need them.
+
+## Security
+
+JavaScript in the message does not run. Refresh redirects (`<meta http-equiv="refresh">`) and `<base>` tags are removed before render. The body sits in an iframe with `sandbox="allow-same-origin"` and no `allow-scripts`. The page Content-Security-Policy allows doteml's frame-sizing script, and only with a nonce from the operating system's random number generator. Images and fonts may come from `data:` URLs. When remote images are on, they may also come from `http:` and `https:`. Inline styles are allowed. Remote stylesheets load only when remote images are on.
+
+Chrome and Firefox refuse other network requests. A request has to be the page itself, a `data:` URL, or, when remote images are on, an image, stylesheet, or font. WebKit uses content rules. With `--no-remote-images` those rules block http and https. With remote images on, they still block scripts and several other request types.
+
+Web images and styles load by default. Fetching them contacts the sender's server, as a mail app does when it shows images, and tracking pixels fire. Pass `--no-remote-images` for output that contacts nothing.
+
+### Verify
+
+Every PDF carries:
+
+- the original `.eml` as an attachment (visible in Acrobat, Preview, and `pdfdetach`)
+- its SHA-256 and size in the document properties
+- the email's From, To, Cc, Date, and Message-ID in the document properties, and printed on the page
+
+```text
+$ doteml verify legoland.pdf
+legoland.pdf
+  embedded:   legoland.eml (39,005 bytes)
+  sha256:     41beb691…3e1868 recorded
+              41beb691…3e1868 computed  OK
+  From:       LEGOLAND® California Resort <california@email.legoland.com>  OK
+  Date:       Sun, 01 Nov 2026 16:46:52 -0600  OK
+  Message-ID: <c0271ae6-…@fra3s50mta0889.xt.local>  OK
+VERIFIED: the PDF carries its source email unchanged.
+```
+
+`--extract <path>` writes the embedded `.eml` back out. `--json` prints a machine-readable report. Exit codes: `0` verified, `1` mismatch, `2` not a doteml PDF.
+
+This shows that the PDF, the email inside it, and the headers it prints are consistent. That catches corruption and a naive edit. It is not a signature. Someone can always regenerate a consistent PDF from a different email.
+
+## Rendering
+
+| OS | Default engine | Needs |
+|----|----------------|-------|
+| macOS | WebKit (built in) | nothing |
+| Windows | Microsoft Edge (built in) | nothing |
+| Linux | Chrome, Chromium, Edge, or Brave | one of those, version 110+ (or Firefox 140+) |
+
+With WebKit, a PDF is one page as tall as the email. There are no page breaks. Use `--backend chrome` for US Letter pages. `doteml doctor` shows which engine it found. Force one with `--backend chrome` or `--backend webkit`, or set `DOTEML_BACKEND`. Point at a specific browser with `DOTEML_BROWSER=/path/to/chrome`. HTML output needs no engine. On a Mac without a logged-in GUI session (SSH, launchd), WebKit is unavailable and doteml falls back to Chrome.
+
+`--backend firefox` (or `gecko`) renders with Firefox 140+ or another Gecko browser (Firefox ESR, Developer Edition, Nightly, LibreWolf). It talks to the browser over WebDriver BiDi, in a throwaway headless profile, with page scripts off. Point at a binary with `DOTEML_FIREFOX=/path/to/firefox`. PDFs are US Letter pages, as with Chrome. When no Chrome-family browser is installed, `auto` uses Firefox.
+
+Firefox has no private debugging pipe. While it runs, it listens on a random port on 127.0.0.1. doteml takes the browser's only WebDriver session as soon as the port opens, so no other program can drive it. The Snap package of Firefox may not be able to read doteml's temporary profile. If it fails to start, use Mozilla's own build or the apt package.
+
+Inputs larger than 100 MB are refused. Inline images over 25 MB are left out, to keep memory use bounded.
+
+## Right-click
+
+On macOS the Quick Action is added the first time you run doteml (any command, for example `doteml doctor`). It is added only once. After `doteml uninstall`, it stays removed. Set `DOTEML_NO_AUTO_INSTALL=1` to turn this off. If it does not show up, run `doteml doctor --fix`.
+
+On Windows and Linux, or to add it back:
+
+```bash
+doteml install     # remove with: doteml uninstall
+```
+
+| OS | Where it appears |
+|----|------------------|
+| macOS | Right-click → Quick Actions → **Convert EML to PDF** |
+| Windows | Right-click → Send to → **Convert EML to PDF** (no admin needed) |
+| Linux | Right-click → Open With → **Convert EML to PDF** |
+
+The action runs this binary by its full path, so it works even when `doteml` is not on Finder's or Explorer's `PATH`.
+
+The right-click action loads the email's web images, so the PDF looks the way the email did in a mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml --no-remote-images` from the terminal. A Quick Action installed by doteml 0.2.4 or earlier is updated the next time doteml runs. On Windows and Linux, run `doteml install` again.
+
+## Limitations
+
+A forwarded message is listed as an attachment. It is not rendered. Other attachments are the same: the page shows the name and size, and does not open the file. Keep the `.eml`, or run `doteml verify --extract`, if you need them.
+
+Web images load by default in the CLI and in the right-click action. That contacts the sender's servers. Turn it off with `--no-remote-images`. The right-click action does not take that flag.
+
+Files larger than 100 MB are refused. Inline images over 25 MB are omitted. JPG output fails when the email is taller than 65,535 pixels. JPEG cannot store a larger dimension. Use `-f png` or `-f pdf`.
+
+`doteml verify` checks this PDF against the email stored in it. It does not prove who sent the message.
 
 ## Development
 
@@ -158,4 +180,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

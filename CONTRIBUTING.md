@@ -8,7 +8,9 @@ cargo build
 cargo run -- doctor
 ```
 
-You need Rust 1.88+ and, for the Chrome backend tests, Chrome/Chromium/Edge (set `DOTEML_BROWSER=/path/to/chrome` to pick one). Debug builds skip the macOS first-run Quick Action setup, so `cargo run` never installs an action pointing at `target/debug`.
+You need Rust 1.88 or newer. The Chrome backend tests need Chrome, Chromium, or Edge. Set `DOTEML_BROWSER=/path/to/chrome` to pick one.
+
+Debug builds skip the macOS first-run Quick Action setup. `cargo run` does not install an action that points at `target/debug`.
 
 ## Tests
 
@@ -17,7 +19,9 @@ cargo test                 # everything for this OS
 cargo test --test e2e      # one file
 ```
 
-The test suite renders real emails, including `tests/fixtures/legoland.eml`. `tests/webkit.rs` only compiles on macOS, where it drives the built binary with `--backend webkit` (WebKit must run on the process main thread, which `cargo test` worker threads aren't). Type-check the macOS code from Linux with:
+The tests render real emails, including `tests/fixtures/legoland.eml`. `tests/webkit.rs` compiles only on macOS. There it runs the built binary with `--backend webkit`. WebKit has to run on the process main thread. `cargo test` worker threads are not that thread.
+
+To type-check the macOS code from Linux:
 
 ```bash
 rustup target add aarch64-apple-darwin
@@ -44,44 +48,40 @@ cargo clippy --all-targets -- -D warnings
 
 ## Pull requests
 
-- One feature or fix per PR
-- Add tests for new functionality
-- Keep commits short and imperative ("Add PNG output", not "Added PNG output support")
+- One feature or fix per PR.
+- Add tests for new behavior.
+- Keep commits short and imperative ("Add PNG output", not "Added PNG output support").
 
 ## Releases
 
-Tag `vX.Y.Z` (matching `Cargo.toml`) and push the tag, or publish a release with a new
-`vX.Y.Z` tag on `main` from GitHub's Releases page; cargo-dist builds the archives,
-installers and the MSI, creates the GitHub Release, and commits `Formula/doteml.rb` to
-`main` so `brew tap cyberbanksy/eml https://github.com/cyberbanksy/.eml` works. The
-`publish-homebrew-formula` job in `.github/workflows/release.yml` is hand-adjusted for
-that same-repo tap (`ref: main`, `GITHUB_TOKEN`), and the `host` job uploads into an
-existing release instead of failing. The `build-local-artifacts` job also sets
-`CODESIGN_OPTIONS: runtime` (hardened runtime, needed for notarization), and the global
-build uploads `steps.cargo-cyclonedx.outputs.paths` (cargo-dist writes `output`). For
-least privilege the workflow's default permission is `contents: read`, with `contents: write`
-only on `host` and `publish-homebrew-formula`; actions are pinned to commit SHAs; and each
-build job copies its attestation bundle to `doteml-<target>.intoto.jsonl` so it ships with
-the release. The `publish-crate` job at the end, with `actions: write`, starts the crates.io
-publish. Re-apply those edits if you ever run `dist generate` again.
+Tag `vX.Y.Z` to match `Cargo.toml`, and push the tag. Or publish a GitHub Release with a new `vX.Y.Z` tag on `main`. cargo-dist builds the archives, the installers, and the MSI. It creates the GitHub Release. It commits `Formula/doteml.rb` to `main`, which is what makes `brew tap cyberbanksy/eml https://github.com/cyberbanksy/.eml` work.
+
+`.github/workflows/release.yml` is hand-edited for that same-repo tap. If you run `dist generate` again, put these edits back:
+
+- `publish-homebrew-formula` uses `ref: main` and `GITHUB_TOKEN`.
+- The `host` job uploads into an existing release instead of failing.
+- `build-local-artifacts` sets `CODESIGN_OPTIONS: runtime` (hardened runtime, required for notarization).
+- The global build uploads `steps.cargo-cyclonedx.outputs.paths`. cargo-dist writes `output`.
+- The workflow's default permission is `contents: read`. Only `host` and `publish-homebrew-formula` have `contents: write`.
+- Actions are pinned to commit SHAs.
+- Each build job copies its attestation bundle to `doteml-<target>.intoto.jsonl` so the file ships with the release.
+- `publish-crate` runs at the end, with `actions: write`, and starts the crates.io publish.
 
 ### crates.io
 
-`.github/workflows/publish-crate.yml` publishes each release to crates.io. The release
-workflow's hand-added `publish-crate` job starts it once the release is out (crates.io
-trusted publishing refuses runs started by `workflow_run`, so it is dispatched); you can
-also run it by hand with a tag. It uses crates.io trusted
-publishing, so no token is stored. The very first publish needs a token: create one at
-crates.io → Account Settings → API Tokens (scope `publish-new`), save it as the
-`CARGO_REGISTRY_TOKEN` repository secret, run the workflow for the current tag, then on
-crates.io open the crate → Settings → Trusted Publishing → add GitHub repository
-`cyberbanksy/.eml`, workflow `publish-crate.yml`, environment `crates-io`, and delete the
-secret and the token.
+`.github/workflows/publish-crate.yml` publishes each release to crates.io. The `publish-crate` job in the release workflow starts it after the release exists. crates.io trusted publishing refuses runs started by `workflow_run`, so the job is dispatched. You can also run the workflow by hand with a tag. Trusted publishing is used, so no token is stored after the first publish.
+
+The first publish needs a token:
+
+1. Create a token at crates.io → Account Settings → API Tokens. Scope: `publish-new`.
+2. Save it as the `CARGO_REGISTRY_TOKEN` repository secret.
+3. Run the workflow for the current tag.
+4. On crates.io, open the crate → Settings → Trusted Publishing. Add GitHub repository `cyberbanksy/.eml`, workflow `publish-crate.yml`, environment `crates-io`.
+5. Delete the repository secret and the token.
 
 ### macOS signing and notarization
 
-Releases are signed and notarized only when these repository secrets exist (Settings →
-Secrets and variables → Actions); without them the binaries ship unsigned.
+Releases are signed and notarized only when these repository secrets exist (Settings → Secrets and variables → Actions). Without them, the binaries ship unsigned.
 
 | Secret | Value |
 |---|---|
@@ -92,5 +92,4 @@ Secrets and variables → Actions); without them the binaries ship unsigned.
 | `APPLE_API_KEY_ID` | That key's ID |
 | `APPLE_API_ISSUER` | The issuer ID shown above the key list in App Store Connect |
 
-cargo-dist signs during the build; `.github/workflows/notarize.yml` then submits the
-macOS archives to Apple once the release workflow succeeds (or run it by hand with a tag).
+cargo-dist signs during the build. `.github/workflows/notarize.yml` submits the macOS archives to Apple after the release workflow succeeds. You can also run that workflow by hand with a tag.
