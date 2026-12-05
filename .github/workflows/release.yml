@@ -379,7 +379,7 @@ jobs:
             brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
 
             git add "Formula/${filename}"
-            git commit -m "${name} ${version}"
+            git commit -m "chore(release): ${name} ${version} formula"
           done
           git push
 
