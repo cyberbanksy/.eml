@@ -160,29 +160,33 @@ fn firefox_meta_refresh_cannot_replace_document() {
 }
 
 #[test]
-fn firefox_blocks_remote_by_default() {
+fn firefox_does_not_request_a_loopback_image() {
     let Some((_one, opts)) = firefox(Format::Png) else {
         return;
     };
     let t = Tracker::start();
     let (d, p) = security_eml(&format!(
-        r#"<img src="{0}/pixel.gif"><link rel="stylesheet" href="{0}/s.css"><p>hi</p>"#,
+        r#"<img src="{0}/pixel.gif" width="1" height="1"><link rel="stylesheet" href="{0}/s.css"><p>hi</p>"#,
         t.base
     ));
     convert(&p, Some(&d.path().join("o.png")), &opts, None).unwrap();
-    assert!(t.hits.lock().unwrap().is_empty());
+    let hits = t.hits.lock().unwrap().clone();
+    assert!(
+        !hits.iter().any(|h| h.contains("pixel")),
+        "a 1px image is not requested: {hits:?}"
+    );
 }
 
 #[test]
-fn firefox_remote_opt_in() {
+fn firefox_remote_opt_in_still_refuses_loopback() {
     let Some((_one, mut opts)) = firefox(Format::Png) else {
         return;
     };
-    opts.allow_remote = true;
+    opts.remote = doteml::RemoteMode::All;
     let t = Tracker::start();
     let (d, p) = security_eml(&format!(r#"<img src="{}/pixel.gif"><p>hi</p>"#, t.base));
     convert(&p, Some(&d.path().join("o.png")), &opts, None).unwrap();
-    assert_eq!(*t.hits.lock().unwrap(), ["/pixel.gif"]);
+    assert!(t.hits.lock().unwrap().is_empty());
 }
 
 #[test]

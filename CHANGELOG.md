@@ -8,10 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `--page-size letter|a4|legal|a3|a5` and `--orientation portrait|landscape` for PDF output. The default is still US Letter portrait. WebKit keeps writing one page as tall as the email and says so when another size is requested. Chrome and Firefox paginate.
-- `--extract-attachments [DIR]` writes non-inline attachments beside the output, or into `DIR`. File names from the email are reduced to one safe component, using the same "stay inside this directory" check as `verify --extract`. New files are mode 0600 and are not written through a symlink or over an existing file.
-- A directory of `.eml` files can be converted with `doteml INPUT_DIR -o OUTPUT_DIR` and optional `--recursive`. Failures are reported, the rest continue, and the exit code is non-zero if any failed.
+- `--page-size letter|a4|legal|a3|a5` and `--orientation portrait|landscape` for PDF output. The default is still US Letter portrait. WebKit keeps writing one page as tall as the email and says so when another size is requested. Chrome and Firefox paginate. These apply to `.msg` as well as `.eml`.
+- `--extract-attachments [DIR]` writes non-inline attachments beside the output, or into `DIR`. File names from the email are reduced to one safe component, using the same "stay inside this directory" check as `verify --extract`. New files are mode 0600 and are not written through a symlink or over an existing file. `.msg` attachments are included.
+- A directory of `.eml` and `.msg` files can be converted with `doteml INPUT_DIR -o OUTPUT_DIR` and optional `--recursive`. Failures are reported, the rest continue, and the exit code is non-zero if any failed.
 - A container image, published to `ghcr.io/cyberbanksy/doteml` when a release is tagged, with headless Chromium. It runs as a non-root user.
+- Outlook `.msg` input. `doteml file.msg` uses the same header block, body frame, and PDF, PNG, JPG, and HTML output as `.eml`. The PDF stores the original `.msg`. `doteml verify` checks that file. The README lists the RTF, code page, and embedded-message limits.
+- Tracking pixels are blocked by default. An image is dropped when its width or height is 0 to 2 pixels, when its URL is an exact open-tracking endpoint from the bundled list, or when the downloaded file decodes to 2×2 pixels or smaller. The header says how many were blocked. Other images are fetched and kept. A failed fetch is left for the browser. `--allow-trackers` or `--remote-images` loads the pixels too. `--no-remote-images` still contacts nothing. The right-click action uses the default and does not pass `--remote-images`.
 
 ### Fixed
 
@@ -19,7 +21,7 @@ All notable changes to this project are documented here. The format follows
 - GB2312, GBK, GB18030, Shift_JIS, Big5 and ISO-2022-JP message bodies are decoded. mail-parser is built with its `full_encoding` feature, which is what decodes those charsets.
 - A whitespace-only HTML part in `multipart/alternative` no longer hides a useful text/plain part. The plain part is shown.
 - `doteml verify --extract DIR` keeps the embedded file inside `DIR`. Only the file's base name is used; an empty name, `.` and `..` are rejected.
-- HTML, PDF, PNG and JPG output is created mode 0600 on Unix, including the PDF written when message metadata is added, and an `.eml` extracted from a PDF. Temporary files were already 0600.
+- HTML, PDF, PNG and JPG output is created mode 0600 on Unix, including the PDF written when message metadata is added, and an `.eml` or `.msg` extracted from a PDF. Temporary files were already 0600.
 - Rewriting PDF metadata no longer deletes the rendered PDF when replacing it fails (Windows, or a cross-device rename). The rendered file stays in place unless the replacement succeeds.
 - The note about web images left out by `--no-remote-images` also notices stylesheets and SVG images loaded via `href`, and resources loaded via `data=`. An ordinary link (`<a href>`) still does not count, because it is not fetched.
 

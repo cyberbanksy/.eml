@@ -9,27 +9,37 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use crate::convert::{ConvertOptions, Format, convert};
 use crate::fsutil::{create_dir_all_nofollow, reject_symlink, write_output};
 use crate::page::{Orientation, PageSize, PdfPage};
+use crate::remote::RemoteMode;
 use crate::render::{BackendChoice, RenderOptions, Renderer};
 use crate::{browser, integrations, verify};
 
 #[derive(Args, Debug, Clone)]
 pub struct CommonOpts {
-    /// .eml files, or a directory of them
+    /// .eml or .msg files, or a directory of them
     // Not `required`: `--extract-attachments message.eml` is parsed with an empty
     // list, and run_convert puts that path back. An empty list is still an error.
     #[arg(required = false)]
     pub files: Vec<PathBuf>,
-    /// Output file, or a directory when converting a directory of .eml files
+    /// Output file, or a directory when converting a directory of .eml or .msg files
     #[arg(short, long)]
     pub output: Option<PathBuf>,
     /// JPG quality
     #[arg(short, long, default_value_t = 85, value_parser = clap::value_parser!(u8).range(1..=100))]
     pub quality: u8,
-    /// Load the email's web images and styles (the default; contacts the sender's servers)
-    #[arg(long, overrides_with = "no_remote_images")]
-    pub remote_images: bool,
-    /// Block web images and styles, so the PDF contacts nothing (and trackers never fire)
-    #[arg(long, overrides_with = "remote_images")]
+    /// Which remote images to load. With no value, load every image, including pixels
+    #[arg(
+        long,
+        value_enum,
+        num_args = 0..=1,
+        default_missing_value = "all",
+        overrides_with_all = ["no_remote_images", "allow_trackers"]
+    )]
+    pub remote_images: Option<RemoteMode>,
+    /// Load every remote image, including tracking pixels
+    #[arg(long, overrides_with_all = ["remote_images", "no_remote_images"])]
+    pub allow_trackers: bool,
+    /// Do not load web images or styles, so the output contacts nothing
+    #[arg(long, overrides_with_all = ["remote_images", "allow_trackers"])]
     pub no_remote_images: bool,
     /// Rendering engine
     #[arg(long, value_enum, default_value_t = BackendChoice::Auto, env = "DOTEML_BACKEND")]
@@ -46,7 +56,7 @@ pub struct CommonOpts {
     /// next to each output file. A directory literally named `-` is `./-`.
     #[arg(long, value_name = "DIR", num_args = 0..=1, default_missing_value = "-")]
     pub extract_attachments: Option<PathBuf>,
-    /// Also convert .eml files in subdirectories
+    /// Also convert .eml and .msg files in subdirectories
     #[arg(long)]
     pub recursive: bool,
 }
@@ -55,13 +65,15 @@ pub struct CommonOpts {
 #[command(
     name = "doteml",
     version,
-    about = "Convert .eml files to PDF, PNG, JPG, or HTML.",
+    about = "Convert .eml and Outlook .msg files to PDF, PNG, JPG, or HTML.",
     after_help = "Examples:\n  \
         doteml message.eml\n  \
+        doteml file.msg\n  \
         doteml -f png *.eml\n  \
         doteml --page-size a4 --orientation landscape message.eml\n  \
         doteml --extract-attachments message.eml\n  \
         doteml inbox -o out --recursive\n  \
+        doteml --allow-trackers message.eml\n  \
         doteml verify message.pdf"
 )]
 pub struct Cli {
@@ -71,7 +83,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Cmd {
-    /// Convert .eml files (default command)
+    /// Convert .eml or .msg files (default command)
     Convert {
         #[command(flatten)]
         common: CommonOpts,
@@ -87,12 +99,12 @@ pub enum Cmd {
         #[arg(long)]
         fix: bool,
     },
-    /// Check that a PDF still matches the original .eml embedded in it
+    /// Check that a PDF still matches the original .eml or .msg embedded in it
     Verify {
         /// PDFs made by doteml
         #[arg(required = true)]
         pdfs: Vec<PathBuf>,
-        /// Also write the embedded .eml to this file or directory
+        /// Also write the embedded .eml or .msg to this file or directory
         #[arg(long)]
         extract: Option<PathBuf>,
         /// Print a JSON report
@@ -152,10 +164,10 @@ struct FormatCli {
 
 pub fn format_entry(format: Format) -> ExitCode {
     let (name, about) = match format {
-        Format::Pdf => ("eml2pdf", "Convert .eml files to PDF."),
-        Format::Png => ("eml2png", "Convert .eml files to PNG."),
-        Format::Jpg => ("eml2jpg", "Convert .eml files to JPG."),
-        Format::Html => ("eml2html", "Convert .eml files to HTML."),
+        Format::Pdf => ("eml2pdf", "Convert .eml or .msg files to PDF."),
+        Format::Png => ("eml2png", "Convert .eml or .msg files to PNG."),
+        Format::Jpg => ("eml2jpg", "Convert .eml or .msg files to JPG."),
+        Format::Html => ("eml2html", "Convert .eml or .msg files to HTML."),
     };
     let cmd = FormatCli::command().name(name).bin_name(name).about(about);
     let matches = cmd.get_matches();
@@ -170,7 +182,7 @@ fn auto_setup() {
         && let Ok(Some(_)) = integrations::auto_install_macos()
     {
         eprintln!(
-            "doteml: added the Finder Quick Action: right-click an .eml file -> Quick Actions -> {} \
+            "doteml: added the Finder Quick Action: right-click an .eml or .msg file -> Quick Actions -> {} \
              (remove it with `doteml uninstall`)",
             integrations::ACTION_NAME
         );
@@ -227,7 +239,7 @@ pub fn run_convert(format: Format, mut c: CommonOpts) -> ExitCode {
         c.extract_attachments = Some(PathBuf::from("-"));
     }
     if c.files.is_empty() {
-        return usage_error("an .eml file or a directory is required");
+        return usage_error("an .eml or .msg file, or a directory, is required");
     }
     let inputs = match group_inputs(&c.files) {
         Ok(inputs) => inputs,
@@ -236,7 +248,7 @@ pub fn run_convert(format: Format, mut c: CommonOpts) -> ExitCode {
     let opts = ConvertOptions {
         format,
         quality: c.quality,
-        allow_remote: !c.no_remote_images,
+        remote: remote_mode(&c),
         backend: c.backend,
         page: PdfPage {
             size: c.page_size,
@@ -257,7 +269,7 @@ fn convert_files(
     files: Vec<PathBuf>,
 ) -> ExitCode {
     if c.recursive {
-        return usage_error("--recursive applies to a directory of .eml files");
+        return usage_error("--recursive applies to a directory of .eml or .msg files");
     }
     if c.output.is_some() && files.len() > 1 {
         return usage_error("--output can only be used with a single file");
@@ -360,7 +372,10 @@ fn run_jobs(
 ) -> ExitCode {
     let mut renderer = None;
     if base.format != Format::Html && !jobs.is_empty() {
-        match Renderer::new(base.render_options()) {
+        // Per email, convert() opens the network only for an image the fetch
+        // could not get. Start closed; WebKit's rules are fixed at startup, so
+        // a batch on WebKit keeps them open when any remote image is allowed.
+        match Renderer::new(base.render_options(base.remote != RemoteMode::None)) {
             Ok(r) => renderer = Some(r),
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -387,7 +402,8 @@ fn run_jobs(
                 for attachment in &done.attachments {
                     println!("attachment {}", attachment.display());
                 }
-                if !base.allow_remote && crate::convert::has_remote_content(&job.input) {
+                if base.remote == RemoteMode::None && crate::convert::has_remote_content(&job.input)
+                {
                     left_out += 1;
                 }
             }
@@ -409,7 +425,7 @@ fn run_jobs(
     }
     if summarize {
         if jobs.is_empty() && failed == 0 {
-            eprintln!("Note: no .eml files found.");
+            eprintln!("Note: no .eml or .msg files found.");
         }
         if skipped == 1 {
             eprintln!("Note: skipped 1 symlink; links are not followed.");
@@ -440,7 +456,7 @@ fn group_inputs(paths: &[PathBuf]) -> std::result::Result<Inputs, String> {
         }
     }
     if !dirs.is_empty() && !files.is_empty() {
-        return Err("pass .eml files or directories, not both".to_string());
+        return Err("pass .eml or .msg files, or directories, not both".to_string());
     }
     if dirs.is_empty() {
         Ok(Inputs::Files(files))
@@ -546,7 +562,17 @@ fn collect_eml(dir: &Path, recursive: bool) -> crate::Result<Collected> {
 fn eml_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("eml"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("eml") || e.eq_ignore_ascii_case("msg"))
+}
+
+fn remote_mode(c: &CommonOpts) -> RemoteMode {
+    if c.no_remote_images {
+        RemoteMode::None
+    } else if c.allow_trackers {
+        RemoteMode::All
+    } else {
+        c.remote_images.unwrap_or(RemoteMode::BlockTrackers)
+    }
 }
 
 /// Drop `..` and anything else that is not a normal path component.
@@ -684,7 +710,7 @@ fn run_doctor(backend: BackendChoice, fix: bool) -> ExitCode {
                 if fix && !(installed && shown) {
                     match integrations::install_macos() {
                         Ok(_) => println!(
-                            "Finder:   Quick Action \"{}\" fixed: right-click an .eml file -> \
+                            "Finder:   Quick Action \"{}\" fixed: right-click an .eml or .msg file -> \
                              Quick Actions",
                             integrations::ACTION_NAME
                         ),
@@ -810,7 +836,7 @@ fn print_report(r: &verify::VerifyReport) {
             mark(c.matches)
         );
         if !c.matches {
-            println!("  {:<11} {}  (from the embedded .eml)", "", c.parsed);
+            println!("  {:<11} {}  (from the embedded file)", "", c.parsed);
         }
     }
     if r.ok {
@@ -825,17 +851,21 @@ fn run_install() -> ExitCode {
         integrations::install_macos().map(|p| {
             (
                 p,
-                "Right-click .eml files -> Quick Actions -> Convert EML to PDF",
+                "Right-click .eml or .msg files -> Quick Actions -> Convert EML to PDF",
             )
         })
     } else if cfg!(windows) {
-        integrations::install_windows_sendto()
-            .map(|p| (p, "Right-click .eml files -> Send to -> Convert EML to PDF"))
+        integrations::install_windows_sendto().map(|p| {
+            (
+                p,
+                "Right-click .eml or .msg files -> Send to -> Convert EML to PDF",
+            )
+        })
     } else {
         integrations::install_linux().map(|p| {
             (
                 p,
-                "Right-click .eml files -> Open With -> Convert EML to PDF",
+                "Right-click .eml or .msg files -> Open With -> Convert EML to PDF",
             )
         })
     };

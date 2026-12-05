@@ -25,6 +25,7 @@ fn macos_quick_action_plists() {
         .map(|v| v.as_string().unwrap())
         .collect();
     assert!(types.contains(&"public.email-message"));
+    assert!(types.contains(&"com.microsoft.outlook.msg"));
 
     let action = &doc.as_dictionary().unwrap()["actions"].as_array().unwrap()[0];
     let script = action.as_dictionary().unwrap()["action"]
@@ -35,9 +36,11 @@ fn macos_quick_action_plists() {
         .as_string()
         .unwrap();
     assert!(
-        script.contains("'/Users/me/my bin/doteml' --remote-images \"${files[@]}\""),
+        script.contains("'/Users/me/my bin/doteml' \"${files[@]}\""),
         "{script}"
     );
+    assert!(!script.contains("--remote-images"), "{script}");
+    assert!(script.contains("*.msg"), "{script}");
 
     uninstall_macos_at(home.path()).unwrap();
     assert!(!workflow.exists());
@@ -53,7 +56,7 @@ fn windows_sendto_forwards_all_args() {
     .unwrap();
     let content = std::fs::read_to_string(&bat).unwrap();
     assert!(
-        content.contains(r#""C:\Program Files\doteml\doteml.exe" --remote-images %*"#),
+        content.contains(r#""C:\Program Files\doteml\doteml.exe" %*"#),
         "{content}"
     );
     assert!(!content.contains("for %%"));
@@ -76,10 +79,10 @@ fn linux_desktop_entry_quotes_exec() {
     let desktop = install_linux_at(data.path(), Path::new("/opt/my env/bin/doteml")).unwrap();
     let content = std::fs::read_to_string(&desktop).unwrap();
     assert!(
-        content.contains(r#"Exec="/opt/my env/bin/doteml" --remote-images %F"#),
+        content.contains(r#"Exec="/opt/my env/bin/doteml" %F"#),
         "{content}"
     );
-    assert!(content.contains("MimeType=message/rfc822;"));
+    assert!(content.contains("MimeType=message/rfc822;application/vnd.ms-outlook;"));
     uninstall_linux_at(data.path()).unwrap();
     assert!(!desktop.exists());
 }
@@ -127,26 +130,42 @@ fn macos_auto_install_refreshes_existing_action() {
 }
 
 #[test]
-fn macos_auto_install_updates_an_action_without_images() {
+fn macos_auto_install_adds_msg_to_an_older_action() {
+    let home = tempfile::tempdir().unwrap();
+    let exe = Path::new("/opt/homebrew/bin/doteml");
+    let workflow = auto_install_macos_at(home.path(), exe).unwrap().unwrap();
+    let doc_path = workflow.join("Contents/document.wflow");
+    let old = std::fs::read_to_string(&doc_path)
+        .unwrap()
+        .replace("*.msg", "*.ignored");
+    std::fs::write(&doc_path, old).unwrap();
+
+    assert!(auto_install_macos_at(home.path(), exe).unwrap().is_none());
+    let script = macos_installed_script(home.path()).unwrap();
+    assert!(script.contains("*.msg"), "{script}");
+}
+
+#[test]
+fn macos_auto_install_drops_the_remote_images_flag() {
     let home = tempfile::tempdir().unwrap();
     let exe = Path::new("/opt/homebrew/bin/doteml");
     let workflow = auto_install_macos_at(home.path(), exe).unwrap().unwrap();
 
-    // What 0.2.4 and earlier installed: the same action, without --remote-images.
+    // An older action passed --remote-images, which loads tracking pixels.
     let doc_path = workflow.join("Contents/document.wflow");
-    let old = std::fs::read_to_string(&doc_path)
-        .unwrap()
-        .replace("--remote-images ", "");
+    let old = std::fs::read_to_string(&doc_path).unwrap();
+    let old = old.replacen("files[@]", "--remote-images files[@]", 1);
     std::fs::write(&doc_path, old).unwrap();
     assert!(
-        !macos_installed_script(home.path())
+        macos_installed_script(home.path())
             .unwrap()
             .contains("--remote-images")
     );
 
     assert!(auto_install_macos_at(home.path(), exe).unwrap().is_none());
     let script = macos_installed_script(home.path()).unwrap();
-    assert!(script.contains("doteml --remote-images "), "{script}");
+    assert!(!script.contains("--remote-images"), "{script}");
+    assert!(script.contains("*.msg"), "{script}");
 }
 
 #[test]

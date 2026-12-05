@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
-use doteml::{ConvertOptions, Format, convert};
+use doteml::{ConvertOptions, Format, RemoteMode, convert};
 
 fn pdf_opts() -> ConvertOptions {
     ConvertOptions::default()
@@ -79,16 +79,41 @@ fn remote_images_blocked_by_default() {
 }
 
 #[test]
-fn remote_images_opt_in() {
+fn loopback_images_are_never_fetched() {
     let t = Tracker::start();
     let (d, p) = security_eml(&format!(r#"<img src="{}/pixel.gif"><p>hi</p>"#, t.base));
     let opts = ConvertOptions {
-        format: Format::Png,
-        allow_remote: true,
+        format: Format::Html,
+        remote: RemoteMode::All,
         ..Default::default()
     };
-    convert(&p, Some(&d.path().join("o.png")), &opts, None).unwrap();
-    assert_eq!(*t.hits.lock().unwrap(), ["/pixel.gif"]);
+    let out = d.path().join("o.html");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert!(t.hits.lock().unwrap().is_empty());
+    let html = std::fs::read_to_string(out).unwrap();
+    assert!(!html.contains("127.0.0.1"), "{html}");
+}
+
+#[test]
+fn header_counts_a_blocked_tracking_pixel() {
+    let (d, p) = security_eml(
+        r#"<img src="https://us1.list-manage.com/track/open.php?u=1" width="40"><p>hi</p>"#,
+    );
+    let out = d.path().join("o.html");
+    let done = convert(
+        &p,
+        Some(&out),
+        &ConvertOptions {
+            format: Format::Html,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(done.blocked_pixels, 1);
+    let html = std::fs::read_to_string(out).unwrap();
+    assert!(html.contains("Blocked 1 tracking pixel"), "{html}");
+    assert!(!html.contains("list-manage.com"), "{html}");
 }
 
 #[test]

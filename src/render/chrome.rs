@@ -52,6 +52,10 @@ fn allowed(url: &str, doc_url: &str, resource_type: &str, allow_remote: bool) ->
 }
 
 impl Backend for ChromeBackend {
+    fn set_allow_remote(&mut self, allow: bool) {
+        self.opts.allow_remote = allow;
+    }
+
     fn info(&self) -> BackendInfo {
         BackendInfo {
             name: "chrome",

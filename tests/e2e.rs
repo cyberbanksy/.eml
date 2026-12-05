@@ -186,5 +186,5 @@ fn wrong_extension_errors() {
     std::fs::write(&bad, "not an eml").unwrap();
     let err = convert(&bad, None, &opts(Format::Pdf), None).unwrap_err();
     assert!(matches!(err, Error::NotEml(_)));
-    assert!(err.to_string().starts_with("Expected .eml"));
+    assert!(err.to_string().starts_with("Expected a .eml or .msg file"));
 }

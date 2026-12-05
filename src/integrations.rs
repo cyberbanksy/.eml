@@ -109,18 +109,14 @@ fn macos_workflow(home: &Path) -> PathBuf {
         .join(format!("{ACTION_NAME}.workflow"))
 }
 
-/// Options every right-click action (Quick Action, Send To, Open With) passes to
-/// doteml. Right-clicking an email to keep it as a PDF should look the way it did in
-/// the mail app, so its web images are loaded.
-pub const QUICK_ACTION_FLAGS: &str = "--remote-images";
-
 fn macos_script(exe: &Path) -> String {
     let exe = sh_quote(&exe.to_string_lossy());
     format!(
         "files=()\n\
-         for f in \"$@\"; do\n  [[ \"${{f:l}}\" == *.eml ]] && files+=(\"$f\")\ndone\n\
+         for f in \"$@\"; do\n  \
+         [[ \"${{f:l}}\" == *.eml || \"${{f:l}}\" == *.msg ]] && files+=(\"$f\")\ndone\n\
          (( ${{#files}} )) || exit 0\n\
-         if out=$({exe} {QUICK_ACTION_FLAGS} \"${{files[@]}}\" 2>&1); then\n  \
+         if out=$({exe} \"${{files[@]}}\" 2>&1); then\n  \
          osascript -e 'display notification \"Converted to PDF\" with title \"doteml\"'\n\
          else\n  \
          osascript -e 'on run argv' -e 'display alert \"doteml failed\" message (item 1 of argv)' -e 'end run' \"$out\"\n\
@@ -331,10 +327,17 @@ pub fn install_macos_at(home: &Path, exe: &Path) -> Result<PathBuf> {
                     Value::String(FINDER_ID.into()),
                 )]),
             ),
-            // public.email-message covers Mail's and Outlook's .eml types, which conform to it.
+            // public.email-message covers Mail's and Outlook's .eml types.
+            // com.microsoft.outlook.msg is the type Outlook registers for .msg;
+            // without Outlook installed, Finder may not offer the action for .msg
+            // and `doteml file.msg` still works.
             (
                 "NSSendFileTypes",
-                strings(&["public.email-message", "com.apple.mail.email"]),
+                strings(&[
+                    "public.email-message",
+                    "com.apple.mail.email",
+                    "com.microsoft.outlook.msg",
+                ]),
             ),
         ])]),
     )]);
@@ -385,10 +388,11 @@ pub fn macos_installed_script(home: &Path) -> Option<String> {
     Some(params.get("COMMAND_STRING")?.as_string()?.to_string())
 }
 
-/// An installed Quick Action written by a doteml that did not load web images
-/// (0.2.4 and earlier), so its PDFs come out without them.
+/// An installed Quick Action from an older doteml: it does not accept `.msg`,
+/// or it passes `--remote-images` and so loads tracking pixels.
 fn macos_action_outdated(home: &Path) -> bool {
-    macos_installed_script(home).is_some_and(|s| !s.contains(QUICK_ACTION_FLAGS))
+    macos_installed_script(home)
+        .is_some_and(|s| s.contains("--remote-images") || !s.contains("*.msg"))
 }
 
 /// Whether Finder is set to show the Quick Action in its right-click menu;
@@ -521,7 +525,7 @@ pub fn install_windows_sendto_at(appdata: &Path, exe: &Path) -> Result<PathBuf> 
     }
     let exe = exe.to_string_lossy();
     // Send To passes each path already quoted, so forward %* untouched.
-    let body = format!("\"{exe}\" {QUICK_ACTION_FLAGS} %*\r\necho.\r\npause\r\n");
+    let body = format!("\"{exe}\" %*\r\necho.\r\npause\r\n");
     let content = if exe.is_ascii() {
         format!("@echo off\r\n{body}")
     } else {
@@ -577,8 +581,8 @@ pub fn install_linux_at(data_home: &Path, exe: &Path) -> Result<PathBuf> {
         &desktop,
         format!(
             "[Desktop Entry]\nType=Application\nName={ACTION_NAME}\n\
-             Comment=Convert .eml email files to PDF\nExec={} {QUICK_ACTION_FLAGS} %F\n\
-             MimeType=message/rfc822;\nNoDisplay=true\nTerminal=false\n",
+             Comment=Convert .eml and Outlook .msg files to PDF\nExec={} %F\n\
+             MimeType=message/rfc822;application/vnd.ms-outlook;\nNoDisplay=true\nTerminal=false\n",
             desktop_quote(&exe.to_string_lossy())
         ),
     )?;

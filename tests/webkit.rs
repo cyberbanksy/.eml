@@ -140,16 +140,19 @@ fn webkit_blocks_remote_on_request() {
 }
 
 #[test]
-fn webkit_loads_remote_by_default() {
+fn webkit_does_not_request_a_loopback_image() {
     let t = Tracker::start();
-    let (d, p) = security_eml(&format!(r#"<img src="{}/pixel.gif"><p>hi</p>"#, t.base));
+    let (d, p) = security_eml(&format!(
+        r#"<img src="{}/pixel.gif" width="1" height="1"><p>hi</p>"#,
+        t.base
+    ));
     webkit()
         .arg(&p)
         .args(["-f", "png", "-o"])
         .arg(d.path().join("o.png"))
         .assert_logged()
         .success();
-    assert_eq!(*t.hits.lock().unwrap(), ["/pixel.gif"]);
+    assert!(t.hits.lock().unwrap().is_empty());
 }
 
 #[test]
