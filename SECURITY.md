@@ -10,7 +10,7 @@ Only the latest release gets fixes.
 
 Do not open a public issue. Report it privately on GitHub: [Security, Report a vulnerability](https://github.com/cyberbanksy/.eml/security/advisories/new).
 
-Include the `.eml` that triggers the problem, or a minimal one. Include the command you ran, your OS, and the backend. `doteml doctor` prints the backend. You should get a reply within 7 days. After a fix is released, the advisory is published with credit, unless you want to stay anonymous.
+Include the `.eml` or `.msg` that triggers the problem, or a minimal one. Include the command you ran, your OS, and the backend. `doteml doctor` prints the backend. You should get a reply within 7 days. After a fix is released, the advisory is published with credit, unless you want to stay anonymous.
 
 ## Scope
 

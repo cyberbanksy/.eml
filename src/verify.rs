@@ -1,4 +1,4 @@
-//! Check that a doteml PDF still matches the `.eml` embedded inside it.
+//! Check that a doteml PDF still matches the `.eml` or `.msg` embedded inside it.
 
 use std::path::{Path, PathBuf};
 
@@ -6,6 +6,7 @@ use lopdf::{Dictionary, Document, Object};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::msg::parse_msg_bytes;
 use crate::parser::parse_eml_bytes;
 use crate::pdfmeta::{pdf_text_decode, sha256_hex};
 
@@ -27,6 +28,7 @@ pub struct VerifyReport {
     pub hash_matches: bool,
     pub header_checks: Vec<HeaderCheck>,
     pub ok: bool,
+    /// Embedded source bytes: the original `.eml`, or the original `.msg`.
     #[serde(skip)]
     pub eml: Vec<u8>,
 }
@@ -120,7 +122,8 @@ fn path_stays_in_dir(dir: &Path, dest: &Path) -> bool {
     parent.canonicalize().is_ok_and(|parent| parent == dir)
 }
 
-/// The embedded `.eml` (file name, bytes), if this PDF has one.
+/// The embedded source file (name and bytes), if this PDF has one.
+/// That file is the original `.eml` or `.msg`.
 pub fn extract_embedded_eml(doc: &Document) -> Result<Option<(String, Vec<u8>)>> {
     let catalog = doc.catalog()?;
     let Some(tree) = catalog
@@ -163,7 +166,7 @@ pub fn verify_pdf(path: &Path) -> Result<VerifyReport> {
     let doc = Document::load(path)?;
     let Some((name, bytes)) = extract_embedded_eml(&doc)? else {
         return Err(Error::Verify(
-            "no embedded .eml (not a doteml PDF, or it was stripped)".into(),
+            "no embedded email (not a doteml PDF, or it was stripped)".into(),
         ));
     };
     let info = doc.trailer.get(b"Info").ok().and_then(|o| dict(&doc, o));
@@ -178,7 +181,7 @@ pub fn verify_pdf(path: &Path) -> Result<VerifyReport> {
         .as_deref()
         .is_some_and(|r| r.eq_ignore_ascii_case(&computed));
 
-    let eml = parse_eml_bytes(&bytes);
+    let eml = parse_embedded(&name, &bytes);
     let header_checks: Vec<HeaderCheck> = [
         ("EmailFrom", &eml.from),
         ("EmailTo", &eml.to),
@@ -210,6 +213,16 @@ pub fn verify_pdf(path: &Path) -> Result<VerifyReport> {
         ok,
         eml: bytes,
     })
+}
+
+fn parse_embedded(name: &str, bytes: &[u8]) -> crate::parser::ParsedEmail {
+    let msg = name.to_ascii_lowercase().ends_with(".msg")
+        || bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    if msg {
+        parse_msg_bytes(bytes)
+    } else {
+        parse_eml_bytes(bytes)
+    }
 }
 
 #[cfg(test)]

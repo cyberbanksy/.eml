@@ -69,7 +69,7 @@
 
         <Package Id='*'
             Keywords='Installer'
-            Description='Convert .eml email files to PDF, PNG, JPG, or HTML'
+            Description='Convert .eml and Outlook .msg email files to PDF, PNG, JPG, or HTML'
             Manufacturer='cyberbanksy'
             InstallerVersion='450'
             Languages='1033'

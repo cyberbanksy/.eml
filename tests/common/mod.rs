@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod msg;
+
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;

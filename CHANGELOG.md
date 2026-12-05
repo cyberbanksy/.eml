@@ -6,13 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Outlook `.msg` input. `doteml file.msg` uses the same header block, body frame, and PDF, PNG, JPG, and HTML output as `.eml`. The PDF stores the original `.msg`. `doteml verify` checks that file. The README lists the RTF, code page, and embedded-message limits.
+
 ### Fixed
 
 - An HTML or plain-text part that carries a filename (`Content-Type: ...; name="message.html"`, or `Content-Disposition: inline; filename=...`) is rendered as the message body again. It is listed as an attachment only when the disposition is explicitly `attachment`.
 - GB2312, GBK, GB18030, Shift_JIS, Big5 and ISO-2022-JP message bodies are decoded. mail-parser is built with its `full_encoding` feature, which is what decodes those charsets.
 - A whitespace-only HTML part in `multipart/alternative` no longer hides a useful text/plain part. The plain part is shown.
 - `doteml verify --extract DIR` keeps the embedded file inside `DIR`. Only the file's base name is used; an empty name, `.` and `..` are rejected.
-- HTML, PDF, PNG and JPG output is created mode 0600 on Unix, including the PDF written when message metadata is added, and an `.eml` extracted from a PDF. Temporary files were already 0600.
+- HTML, PDF, PNG and JPG output is created mode 0600 on Unix, including the PDF written when message metadata is added, and an `.eml` or `.msg` extracted from a PDF. Temporary files were already 0600.
 - Rewriting PDF metadata no longer deletes the rendered PDF when replacing it fails (Windows, or a cross-device rename). The rendered file stays in place unless the replacement succeeds.
 - The note about web images left out by `--no-remote-images` also notices stylesheets and SVG images loaded via `href`, and resources loaded via `data=`. An ordinary link (`<a href>`) still does not count, because it is not fetched.
 

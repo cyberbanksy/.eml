@@ -118,7 +118,8 @@ fn macos_script(exe: &Path) -> String {
     let exe = sh_quote(&exe.to_string_lossy());
     format!(
         "files=()\n\
-         for f in \"$@\"; do\n  [[ \"${{f:l}}\" == *.eml ]] && files+=(\"$f\")\ndone\n\
+         for f in \"$@\"; do\n  \
+         [[ \"${{f:l}}\" == *.eml || \"${{f:l}}\" == *.msg ]] && files+=(\"$f\")\ndone\n\
          (( ${{#files}} )) || exit 0\n\
          if out=$({exe} {QUICK_ACTION_FLAGS} \"${{files[@]}}\" 2>&1); then\n  \
          osascript -e 'display notification \"Converted to PDF\" with title \"doteml\"'\n\
@@ -331,10 +332,17 @@ pub fn install_macos_at(home: &Path, exe: &Path) -> Result<PathBuf> {
                     Value::String(FINDER_ID.into()),
                 )]),
             ),
-            // public.email-message covers Mail's and Outlook's .eml types, which conform to it.
+            // public.email-message covers Mail's and Outlook's .eml types.
+            // com.microsoft.outlook.msg is the type Outlook registers for .msg;
+            // without Outlook installed, Finder may not offer the action for .msg
+            // and `doteml file.msg` still works.
             (
                 "NSSendFileTypes",
-                strings(&["public.email-message", "com.apple.mail.email"]),
+                strings(&[
+                    "public.email-message",
+                    "com.apple.mail.email",
+                    "com.microsoft.outlook.msg",
+                ]),
             ),
         ])]),
     )]);
@@ -388,7 +396,8 @@ pub fn macos_installed_script(home: &Path) -> Option<String> {
 /// An installed Quick Action written by a doteml that did not load web images
 /// (0.2.4 and earlier), so its PDFs come out without them.
 fn macos_action_outdated(home: &Path) -> bool {
-    macos_installed_script(home).is_some_and(|s| !s.contains(QUICK_ACTION_FLAGS))
+    macos_installed_script(home)
+        .is_some_and(|s| !s.contains(QUICK_ACTION_FLAGS) || !s.contains("*.msg"))
 }
 
 /// Whether Finder is set to show the Quick Action in its right-click menu;
@@ -577,8 +586,8 @@ pub fn install_linux_at(data_home: &Path, exe: &Path) -> Result<PathBuf> {
         &desktop,
         format!(
             "[Desktop Entry]\nType=Application\nName={ACTION_NAME}\n\
-             Comment=Convert .eml email files to PDF\nExec={} {QUICK_ACTION_FLAGS} %F\n\
-             MimeType=message/rfc822;\nNoDisplay=true\nTerminal=false\n",
+             Comment=Convert .eml and Outlook .msg files to PDF\nExec={} {QUICK_ACTION_FLAGS} %F\n\
+             MimeType=message/rfc822;application/vnd.ms-outlook;\nNoDisplay=true\nTerminal=false\n",
             desktop_quote(&exe.to_string_lossy())
         ),
     )?;

@@ -191,7 +191,7 @@ fn verify_cli_rejects_foreign_pdf() {
         .arg(&pdf)
         .assert()
         .code(2)
-        .stderr(contains("no embedded .eml"));
+        .stderr(contains("no embedded email"));
 }
 
 #[test]
