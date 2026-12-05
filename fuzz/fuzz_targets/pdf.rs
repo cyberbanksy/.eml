@@ -1,4 +1,4 @@
-//! Look for an embedded .eml in arbitrary PDF bytes, as `doteml verify` does.
+//! Look for an embedded .eml or .msg in arbitrary PDF bytes, as `doteml verify` does.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

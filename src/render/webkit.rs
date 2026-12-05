@@ -504,6 +504,12 @@ fn note_page_ignored(fmt: RenderFormat, page: PdfPage) {
 }
 
 impl Backend for WebKitBackend {
+    fn set_allow_remote(&mut self, allow: bool) {
+        // Content rules are fixed when the view is created. The page CSP is what
+        // changes per email; this flag is what a later render on Chrome or Firefox uses.
+        self.opts.allow_remote = allow;
+    }
+
     fn info(&self) -> BackendInfo {
         BackendInfo {
             name: "webkit",

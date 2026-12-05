@@ -126,6 +126,10 @@ fn number(result: &Value) -> Result<f64> {
 }
 
 impl Backend for GeckoBackend {
+    fn set_allow_remote(&mut self, allow: bool) {
+        self.opts.allow_remote = allow;
+    }
+
     fn info(&self) -> BackendInfo {
         BackendInfo {
             name: "firefox",

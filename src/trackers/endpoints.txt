@@ -1,0 +1,32 @@
+# Exact open-tracking endpoints. A hit is this host (or a subdomain of it)
+# and a path that starts at this prefix on a boundary. Whole CDNs are not listed:
+# mcusercontent.com, SendGrid image hosts, HubSpot file CDNs, and Klaviyo image
+# CDNs also serve real pictures and must not be blocked.
+#
+# This list is original. DuckDuckGo Tracker Radar is CC BY-NC-SA 4.0, so it is
+# not copied into this MIT program. scripts/refresh-trackers.py checks the file.
+#
+# host path-prefix
+list-manage.com /track/open
+sendgrid.net /wf/open
+sendgrid.com /wf/open
+hubspot.com /__ptq.gif
+exacttarget.com /open.aspx
+exct.net /open.aspx
+klaviyo.com /wf/open
+braze.com /email/open
+appboy.com /email/open
+customeriomail.com /e/o/
+customer.io /t/o/
+mailgun.net /o/
+mailgun.org /o/
+pstmrk.it /open
+intercom.io /o/
+mixpanel.com /track/
+google-analytics.com /collect
+google-analytics.com /g/collect
+google-analytics.com /r/collect
+facebook.com /tr
+facebook.net /tr
+mandrillapp.com /track/open
+sparkpostmail.com /f/open

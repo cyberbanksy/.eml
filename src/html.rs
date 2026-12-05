@@ -175,10 +175,14 @@ fn nonce() -> String {
 
 /// The trusted header block from the email's metadata.
 pub fn header_block(eml: &ParsedEmail) -> String {
+    header_block_with(eml, 0)
+}
+
+pub(crate) fn header_block_with(eml: &ParsedEmail, blocked_pixels: usize) -> String {
     let attachments = eml
         .listed_attachments()
         .iter()
-        .map(|a| format!("{} ({} bytes)", a.filename, thousands(a.data.len())))
+        .map(|a| format!("{} ({} bytes)", a.filename, thousands(a.display_len())))
         .collect::<Vec<_>>()
         .join(", ");
     let rows = [
@@ -192,15 +196,26 @@ pub fn header_block(eml: &ParsedEmail) -> String {
         row("Attachments", &attachments),
     ]
     .concat();
+    let note = if blocked_pixels == 0 {
+        String::new()
+    } else if blocked_pixels == 1 {
+        "<p>Blocked 1 tracking pixel</p>".to_string()
+    } else {
+        format!("<p>Blocked {blocked_pixels} tracking pixels</p>")
+    };
     format!(
         "<div id=\"doteml-hdr\"><div class=\"eml-hdr\"><div class=\"eml-subj\">{}</div>\
-         <table>{rows}</table></div></div>",
+         <table>{rows}</table>{note}</div></div>",
         display(&eml.subject)
     )
 }
 
 /// The untrusted message body as a standalone document (goes inside the body frame).
 pub fn body_document(eml: &ParsedEmail) -> String {
+    body_fragment(eml)
+}
+
+pub(crate) fn body_fragment(eml: &ParsedEmail) -> String {
     let body = inline_cids(&eml.body_html(), eml);
     let body = META_REFRESH_RE.replace_all(&body, "");
     let body = BASE_RE.replace_all(&body, "");
@@ -216,6 +231,15 @@ pub fn has_remote_content(eml: &ParsedEmail) -> bool {
 /// A page with doteml's header block and the message body in an isolated,
 /// script-free frame, so nothing in the message can draw over or restyle the header.
 pub fn build_html(eml: &ParsedEmail, allow_remote: bool) -> String {
+    assemble(eml, &body_fragment(eml), allow_remote, 0)
+}
+
+pub(crate) fn assemble(
+    eml: &ParsedEmail,
+    fragment: &str,
+    allow_remote: bool,
+    blocked_pixels: usize,
+) -> String {
     let nonce = nonce();
     let subject = display(&eml.subject);
     format!(
@@ -235,8 +259,8 @@ pub fn build_html(eml: &ParsedEmail, allow_remote: bool) -> String {
         from = display(&eml.from),
         date = display(&eml.date),
         mid = display(&eml.message_id),
-        header = header_block(eml),
-        srcdoc = escape(&body_document(eml)),
+        header = header_block_with(eml, blocked_pixels),
+        srcdoc = escape(fragment),
     )
 }
 

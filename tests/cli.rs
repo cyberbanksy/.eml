@@ -191,7 +191,7 @@ fn verify_cli_rejects_foreign_pdf() {
         .arg(&pdf)
         .assert()
         .code(2)
-        .stderr(contains("no embedded .eml"));
+        .stderr(contains("no embedded email"));
 }
 
 #[test]
@@ -555,6 +555,25 @@ fn folder_converts_tree_and_skips_non_eml() {
     let input = d.path().join("in");
     write_min_eml(&input.join("a.eml"), "alpha");
     write_min_eml(&input.join("sub").join("b.eml"), "beta");
+    std::fs::write(
+        input.join("note.msg"),
+        msg::build_msg(&msg::MsgSpec {
+            subject: "Folder".into(),
+            html: Some(b"<p>folder</p>".to_vec()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    std::fs::create_dir_all(input.join("sub")).unwrap();
+    std::fs::write(
+        input.join("sub").join("c.msg"),
+        msg::build_msg(&msg::MsgSpec {
+            subject: "Nested".into(),
+            html: Some(b"<p>nested</p>".to_vec()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
     std::fs::write(input.join("notes.txt"), "not mail").unwrap();
     let out = d.path().join("out");
     doteml()
@@ -564,8 +583,10 @@ fn folder_converts_tree_and_skips_non_eml() {
         .assert()
         .success()
         .stdout(contains("a.eml ->"))
-        .stderr(contains("converted 1, failed 0"));
+        .stdout(contains("note.msg ->"))
+        .stderr(contains("converted 2, failed 0"));
     assert!(out.join("a.html").is_file());
+    assert!(out.join("note.html").is_file());
     assert!(!out.join("sub").exists());
 
     doteml()
@@ -574,8 +595,9 @@ fn folder_converts_tree_and_skips_non_eml() {
         .arg(&input)
         .assert()
         .success()
-        .stderr(contains("converted 2, failed 0"));
+        .stderr(contains("converted 4, failed 0"));
     assert!(out.join("sub").join("b.html").is_file());
+    assert!(out.join("sub").join("c.html").is_file());
     assert!(!out.join("notes.html").exists());
 }
 
@@ -853,5 +875,36 @@ fn default_pdf_is_letter_and_a4_landscape_changes_it() {
     assert!(
         (w - expect_w).abs() < 2.0 && (h - expect_h).abs() < 2.0,
         "a4 landscape {w}x{h}, expected {expect_w}x{expect_h}"
+    );
+
+    let msg_path = d.path().join("note.msg");
+    std::fs::write(
+        &msg_path,
+        msg::build_msg(&msg::MsgSpec {
+            subject: "Page".into(),
+            html: Some(b"<p>page size</p>".to_vec()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let msg_pdf = d.path().join("msg-a4.pdf");
+    doteml()
+        .args([
+            "--backend",
+            "chrome",
+            "--page-size",
+            "a4",
+            "--orientation",
+            "landscape",
+            "-o",
+        ])
+        .arg(&msg_pdf)
+        .arg(&msg_path)
+        .assert()
+        .success();
+    let (w, h) = pdf_media_box(&msg_pdf);
+    assert!(
+        (w - expect_w).abs() < 2.0 && (h - expect_h).abs() < 2.0,
+        "msg a4 landscape {w}x{h}, expected {expect_w}x{expect_h}"
     );
 }

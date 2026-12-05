@@ -162,6 +162,7 @@ mod tests {
             content_type: content_type.to_string(),
             data: data.to_vec(),
             content_id: cid.map(str::to_string),
+            display_size: None,
         }
     }
 
