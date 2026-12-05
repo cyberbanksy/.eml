@@ -6,3 +6,4 @@
 *.pdf.tmp
 !tests/fixtures/*
 .DS_Store
+!docs/assets/*
