@@ -86,6 +86,27 @@ fn firefox_legoland_pdf() {
 }
 
 #[test]
+fn firefox_a4_landscape_page() {
+    let Some((_one, mut opts)) = firefox(Format::Pdf) else {
+        return;
+    };
+    opts.page = doteml::PdfPage {
+        size: doteml::PageSize::A4,
+        orientation: doteml::Orientation::Landscape,
+    };
+    let (d, p) = simple_eml();
+    let out = d.path().join("a4.pdf");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    let (w, h) = pdf_media_box(&out);
+    let expect_w = 297.0 / 25.4 * 72.0;
+    let expect_h = 210.0 / 25.4 * 72.0;
+    assert!(
+        (w - expect_w).abs() < 2.0 && (h - expect_h).abs() < 2.0,
+        "a4 landscape {w}x{h}, expected {expect_w}x{expect_h}"
+    );
+}
+
+#[test]
 fn firefox_legoland_png() {
     let Some((_one, opts)) = firefox(Format::Png) else {
         return;

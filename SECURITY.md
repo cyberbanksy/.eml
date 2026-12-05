@@ -14,7 +14,7 @@ Include the `.eml` that triggers the problem, or a minimal one. Include the comm
 
 ## Scope
 
-In scope: anything a crafted email can do beyond producing its own rendering. Examples: fetching remote content when `--no-remote-images` is set, reading local files, running a script in the header frame, spoofing the header block, writing outside the output path, or forging a PDF that `doteml verify` accepts.
+In scope: anything a crafted email can do beyond producing its own rendering. Examples: fetching remote content when `--no-remote-images` is set, reading local files, running a script in the header frame, spoofing the header block, writing outside the output path (including through an attachment file name or a symlink in the output directory), or forging a PDF that `doteml verify` accepts.
 
 ## Verifying a release
 

@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
 
+use crate::attachments::extract_attachments;
 use crate::error::{Error, Result};
 use crate::fsutil::{reject_symlink, write_output};
 use crate::html::build_html;
+use crate::page::PdfPage;
 use crate::parser::parse_eml_bytes;
 use crate::pdfmeta::{EmlSource, write_pdf_metadata};
 use crate::render::{BackendChoice, RenderFormat, RenderOptions, Renderer};
@@ -33,12 +35,16 @@ impl Format {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ConvertOptions {
     pub format: Format,
     pub quality: u8,
     pub allow_remote: bool,
     pub backend: BackendChoice,
+    /// Paper for PDF output. PNG, JPG, and HTML ignore it.
+    pub page: PdfPage,
+    /// Directory for non-inline attachments. `None` leaves them in the email only.
+    pub extract_dir: Option<PathBuf>,
 }
 
 impl Default for ConvertOptions {
@@ -48,8 +54,29 @@ impl Default for ConvertOptions {
             quality: 85,
             allow_remote: false,
             backend: BackendChoice::Auto,
+            page: PdfPage::default(),
+            extract_dir: None,
         }
     }
+}
+
+impl ConvertOptions {
+    pub(crate) fn render_options(&self) -> RenderOptions {
+        RenderOptions {
+            allow_remote: self.allow_remote,
+            backend: self.backend,
+            page: self.page,
+            ..Default::default()
+        }
+    }
+}
+
+/// One finished conversion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Converted {
+    pub path: PathBuf,
+    /// Non-inline attachments written for this email, when extraction was asked for.
+    pub attachments: Vec<PathBuf>,
 }
 
 /// Whether the `.eml` at `input` refers to remote images or styles, which a
@@ -66,7 +93,7 @@ pub fn convert(
     output: Option<&Path>,
     opts: &ConvertOptions,
     renderer: Option<&mut Renderer>,
-) -> Result<PathBuf> {
+) -> Result<Converted> {
     if !input.exists() {
         return Err(Error::NotFound(input.to_path_buf()));
     }
@@ -101,7 +128,7 @@ pub fn convert(
     let fmt = match opts.format {
         Format::Html => {
             write_output(&output, html.as_bytes())?;
-            return Ok(output);
+            return finish(output, &eml, opts);
         }
         Format::Pdf => RenderFormat::Pdf,
         Format::Png => RenderFormat::Png,
@@ -110,11 +137,7 @@ pub fn convert(
     match renderer {
         Some(r) => r.render(&html, &output, fmt, opts.quality)?,
         None => {
-            let mut r = Renderer::new(RenderOptions {
-                allow_remote: opts.allow_remote,
-                backend: opts.backend,
-                ..Default::default()
-            })?;
+            let mut r = Renderer::new(opts.render_options())?;
             r.render(&html, &output, fmt, opts.quality)?;
         }
     }
@@ -132,5 +155,17 @@ pub fn convert(
             },
         )?;
     }
-    Ok(output)
+    finish(output, &eml, opts)
+}
+
+fn finish(
+    path: PathBuf,
+    eml: &crate::parser::ParsedEmail,
+    opts: &ConvertOptions,
+) -> Result<Converted> {
+    let attachments = match &opts.extract_dir {
+        Some(dir) => extract_attachments(eml, dir)?,
+        None => Vec::new(),
+    };
+    Ok(Converted { path, attachments })
 }

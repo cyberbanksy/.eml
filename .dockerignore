@@ -1,0 +1,10 @@
+.git
+.github
+target
+tests
+fuzz
+*.pdf
+*.png
+*.jpg
+*.html
+*.pdf.tmp

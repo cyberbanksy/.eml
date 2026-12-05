@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `--page-size letter|a4|legal|a3|a5` and `--orientation portrait|landscape` for PDF output. The default is still US Letter portrait. WebKit keeps writing one page as tall as the email and says so when another size is requested. Chrome and Firefox paginate.
+- `--extract-attachments [DIR]` writes non-inline attachments beside the output, or into `DIR`. File names from the email are reduced to one safe component, using the same "stay inside this directory" check as `verify --extract`. New files are mode 0600 and are not written through a symlink or over an existing file.
+- A directory of `.eml` files can be converted with `doteml INPUT_DIR -o OUTPUT_DIR` and optional `--recursive`. Failures are reported, the rest continue, and the exit code is non-zero if any failed.
+- A container image, published to `ghcr.io/cyberbanksy/doteml` when a release is tagged, with headless Chromium. It runs as a non-root user.
+
 ### Fixed
 
 - An HTML or plain-text part that carries a filename (`Content-Type: ...; name="message.html"`, or `Content-Disposition: inline; filename=...`) is rendered as the message body again. It is listed as an attachment only when the disposition is explicitly `attachment`.
@@ -20,6 +27,7 @@ All notable changes to this project are documented here. The format follows
 
 - A tampered PDF could make `doteml verify --extract DIR` write the embedded file outside `DIR` (`/tmp/x.eml` or `../x.eml`, because `Path::join` with an absolute path replaces the directory). The destination is now `DIR` plus the embedded file's base name, and it has to stay inside `DIR`.
 - Converted mail was written mode 0644, so other accounts on a shared machine could read it. Output files are mode 0600 on Unix.
+- `--extract-attachments` uses that same inside-directory check. A name from the email cannot leave the destination. The container turns off Chromium's process sandbox (`DOTEML_CHROME_NO_SANDBOX=1`) because Docker's default seccomp profile blocks the user namespaces that sandbox needs. Page scripts stay off, and remote images follow the same rules as on the host.
 
 ## 0.2.6 - 2026-12-03
 

@@ -94,6 +94,36 @@ pub fn security_eml(body: &str) -> (TempDir, PathBuf) {
     )
 }
 
+fn pdf_number(object: &lopdf::Object) -> f64 {
+    match object {
+        lopdf::Object::Integer(i) => *i as f64,
+        lopdf::Object::Real(r) => f64::from(*r),
+        other => panic!("expected a number, got {other:?}"),
+    }
+}
+
+fn deref<'a>(doc: &'a lopdf::Document, object: &'a lopdf::Object) -> &'a lopdf::Object {
+    match object {
+        lopdf::Object::Reference(id) => doc.get_object(*id).expect("page object"),
+        other => other,
+    }
+}
+
+/// Width and height of the first page's media box, in PDF points.
+pub fn pdf_media_box(path: &Path) -> (f64, f64) {
+    let doc = lopdf::Document::load(path).unwrap();
+    let mut id = *doc.get_pages().values().next().expect("pdf has no pages");
+    for _ in 0..8 {
+        let dict = doc.get_dictionary(id).unwrap();
+        if let Ok(object) = dict.get(b"MediaBox") {
+            let arr = deref(&doc, object).as_array().expect("MediaBox");
+            return (pdf_number(&arr[2]), pdf_number(&arr[3]));
+        }
+        id = dict.get(b"Parent").unwrap().as_reference().unwrap();
+    }
+    panic!("no MediaBox");
+}
+
 /// All text in a PDF, page by page.
 pub fn pdf_text(path: &Path) -> String {
     let doc = lopdf::Document::load(path).unwrap();

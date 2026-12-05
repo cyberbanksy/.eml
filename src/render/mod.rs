@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::browser::{DOWNLOAD_URL, MIN_VERSION, parse_major};
 use crate::error::{Error, Result};
+use crate::page::PdfPage;
 
 mod chrome;
 mod gecko;
@@ -37,6 +38,8 @@ pub struct RenderOptions {
     pub backend: BackendChoice,
     /// How long to wait for the page (and any allowed remote images) to load.
     pub timeout: Duration,
+    /// PDF paper. Screenshots ignore it. The default is US Letter portrait.
+    pub page: PdfPage,
 }
 
 impl Default for RenderOptions {
@@ -45,6 +48,7 @@ impl Default for RenderOptions {
             allow_remote: false,
             backend: BackendChoice::Auto,
             timeout: Duration::from_secs(15),
+            page: PdfPage::default(),
         }
     }
 }

@@ -14,6 +14,7 @@ use crate::cdp::Browser;
 use crate::error::{Error, Result};
 use crate::fsutil::{private_tempdir, write_output, write_private};
 use crate::html::RESIZE_SCRIPT;
+use crate::page::PDF_MARGIN_INCHES;
 
 const REMOTE_TYPES: [&str; 3] = ["Image", "Stylesheet", "Font"];
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -140,10 +141,13 @@ impl Backend for ChromeBackend {
 
             let data = match fmt {
                 RenderFormat::Pdf => {
-                    let m = 0.4;
+                    let (paper_width, paper_height) = self.opts.page.inches();
+                    let m = PDF_MARGIN_INCHES;
                     b.send(
                         "Page.printToPDF",
-                        json!({"printBackground": true, "paperWidth": 8.5, "paperHeight": 11,
+                        json!({"printBackground": true,
+                               "paperWidth": paper_width, "paperHeight": paper_height,
+                               "landscape": self.opts.page.landscape(),
                                "marginTop": m, "marginBottom": m, "marginLeft": m, "marginRight": m}),
                         s,
                     )?
