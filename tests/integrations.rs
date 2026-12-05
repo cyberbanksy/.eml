@@ -25,6 +25,7 @@ fn macos_quick_action_plists() {
         .map(|v| v.as_string().unwrap())
         .collect();
     assert!(types.contains(&"public.email-message"));
+    assert!(types.contains(&"com.microsoft.outlook.msg"));
 
     let action = &doc.as_dictionary().unwrap()["actions"].as_array().unwrap()[0];
     let script = action.as_dictionary().unwrap()["action"]
@@ -38,6 +39,7 @@ fn macos_quick_action_plists() {
         script.contains("'/Users/me/my bin/doteml' --remote-images \"${files[@]}\""),
         "{script}"
     );
+    assert!(script.contains("*.msg"), "{script}");
 
     uninstall_macos_at(home.path()).unwrap();
     assert!(!workflow.exists());
@@ -79,7 +81,7 @@ fn linux_desktop_entry_quotes_exec() {
         content.contains(r#"Exec="/opt/my env/bin/doteml" --remote-images %F"#),
         "{content}"
     );
-    assert!(content.contains("MimeType=message/rfc822;"));
+    assert!(content.contains("MimeType=message/rfc822;application/vnd.ms-outlook;"));
     uninstall_linux_at(data.path()).unwrap();
     assert!(!desktop.exists());
 }
@@ -124,6 +126,22 @@ fn macos_auto_install_refreshes_existing_action() {
         "rewritten for this binary"
     );
     assert!(old.join("Contents/Info.plist").exists());
+}
+
+#[test]
+fn macos_auto_install_adds_msg_to_an_older_action() {
+    let home = tempfile::tempdir().unwrap();
+    let exe = Path::new("/opt/homebrew/bin/doteml");
+    let workflow = auto_install_macos_at(home.path(), exe).unwrap().unwrap();
+    let doc_path = workflow.join("Contents/document.wflow");
+    let old = std::fs::read_to_string(&doc_path)
+        .unwrap()
+        .replace("*.msg", "*.ignored");
+    std::fs::write(&doc_path, old).unwrap();
+
+    assert!(auto_install_macos_at(home.path(), exe).unwrap().is_none());
+    let script = macos_installed_script(home.path()).unwrap();
+    assert!(script.contains("*.msg"), "{script}");
 }
 
 #[test]

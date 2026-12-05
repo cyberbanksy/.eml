@@ -1,4 +1,4 @@
-//! Write email metadata into the PDF and embed the original `.eml`.
+//! Write email metadata into the PDF and embed the original `.eml` or `.msg`.
 
 use std::path::Path;
 
@@ -10,8 +10,12 @@ use crate::parser::ParsedEmail;
 
 pub struct EmlSource<'a> {
     pub bytes: &'a [u8],
-    /// Base name of the input file, e.g. `message.eml`.
+    /// Base name of the input file, e.g. `message.eml` or `message.msg`.
     pub file_name: &'a str,
+}
+
+fn source_is_msg(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".msg")
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -90,8 +94,15 @@ pub fn write_pdf_metadata(pdf: &Path, eml: &ParsedEmail, source: EmlSource<'_>) 
         params.set("ModDate", Object::string_literal(d.as_str()));
     }
     let mut stream_dict = Dictionary::new();
+    let msg = source_is_msg(source.file_name);
     stream_dict.set("Type", Object::Name(b"EmbeddedFile".to_vec()));
-    stream_dict.set("Subtype", Object::Name(b"message/rfc822".to_vec()));
+    // PDF name objects here follow the existing `message/rfc822` spelling.
+    let subtype: &[u8] = if msg {
+        b"application/vnd.ms-outlook"
+    } else {
+        b"message/rfc822"
+    };
+    stream_dict.set("Subtype", Object::Name(subtype.to_vec()));
     stream_dict.set("Params", Object::Dictionary(params));
     let mut stream = Stream::new(stream_dict, source.bytes.to_vec());
     let _ = stream.compress();
@@ -106,9 +117,11 @@ pub fn write_pdf_metadata(pdf: &Path, eml: &ParsedEmail, source: EmlSource<'_>) 
     spec.set("UF", pdf_text(source.file_name));
     spec.set(
         "Desc",
-        Object::string_literal(
-            "Original .eml source; SHA-256 in /EmlSHA256 of the Info dictionary",
-        ),
+        Object::string_literal(if msg {
+            "Original .msg source; SHA-256 in /EmlSHA256 of the Info dictionary"
+        } else {
+            "Original .eml source; SHA-256 in /EmlSHA256 of the Info dictionary"
+        }),
     );
     spec.set("AFRelationship", Object::Name(b"Source".to_vec()));
     spec.set("EF", Object::Dictionary(ef));

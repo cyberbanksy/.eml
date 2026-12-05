@@ -57,5 +57,5 @@ fn verify_rejects_foreign_pdf() {
     doc.catalog_mut().unwrap().remove(b"Names");
     doc.save(&out).unwrap();
     let err = verify_pdf(&out).unwrap_err();
-    assert!(err.to_string().contains("no embedded .eml"));
+    assert!(err.to_string().contains("no embedded email"));
 }

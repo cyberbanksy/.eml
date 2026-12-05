@@ -3,11 +3,11 @@ name = "doteml"
 version = "0.2.6"
 edition = "2024"
 rust-version = "1.88"
-description = "Convert .eml email files to PDF, PNG, JPG, or HTML"
+description = "Convert .eml and Outlook .msg email files to PDF, PNG, JPG, or HTML"
 license = "MIT"
 repository = "https://github.com/cyberbanksy/.eml"
 authors = ["cyberbanksy"]
-keywords = ["email", "eml", "pdf", "converter", "cli"]
+keywords = ["email", "eml", "msg", "pdf", "cli"]
 categories = ["command-line-utilities", "email"]
 default-run = "doteml"
 # What ships to crates.io: the sources and docs, not CI, packaging or test fixtures
@@ -25,6 +25,11 @@ path = "src/main.rs"
 
 [dependencies]
 mail-parser = "=0.11.9"
+# OLE compound files (.msg). MIT, actively maintained.
+cfb = "0.16.0"
+# Windows code page numbers → Encoding Standard. Apache-2.0 OR MIT.
+codepage = "0.1.3"
+encoding_rs = "0.8.44"
 # no chrono: unmaintained (RUSTSEC-2026-0543), and doteml writes its own PDF dates
 lopdf = { version = "0.47.0", default-features = false, features = ["rayon"] }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
@@ -46,6 +51,7 @@ libc = "0.2"
 
 [dev-dependencies]
 assert_cmd = "2"
+cfb = "0.16.0"
 png = "0.18.1"
 predicates = "3"
 tiny_http = "0.12"

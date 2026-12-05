@@ -12,7 +12,7 @@ use crate::{browser, integrations, verify};
 
 #[derive(Args, Debug, Clone)]
 pub struct CommonOpts {
-    /// .eml files to convert
+    /// .eml or .msg files to convert
     #[arg(required = true)]
     pub files: Vec<PathBuf>,
     /// Output path (single file only)
@@ -36,8 +36,8 @@ pub struct CommonOpts {
 #[command(
     name = "doteml",
     version,
-    about = "Convert .eml files to PDF, PNG, JPG, or HTML.",
-    after_help = "Examples:\n  doteml message.eml\n  doteml -f png *.eml\n  doteml verify message.pdf"
+    about = "Convert .eml and Outlook .msg files to PDF, PNG, JPG, or HTML.",
+    after_help = "Examples:\n  doteml message.eml\n  doteml file.msg\n  doteml -f png *.eml\n  doteml verify message.pdf"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -46,7 +46,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Cmd {
-    /// Convert .eml files (default command)
+    /// Convert .eml or .msg files (default command)
     Convert {
         #[command(flatten)]
         common: CommonOpts,
@@ -62,12 +62,12 @@ pub enum Cmd {
         #[arg(long)]
         fix: bool,
     },
-    /// Check that a PDF still matches the original .eml embedded in it
+    /// Check that a PDF still matches the original .eml or .msg embedded in it
     Verify {
         /// PDFs made by doteml
         #[arg(required = true)]
         pdfs: Vec<PathBuf>,
-        /// Also write the embedded .eml to this file or directory
+        /// Also write the embedded .eml or .msg to this file or directory
         #[arg(long)]
         extract: Option<PathBuf>,
         /// Print a JSON report
@@ -127,10 +127,10 @@ struct FormatCli {
 
 pub fn format_entry(format: Format) -> ExitCode {
     let (name, about) = match format {
-        Format::Pdf => ("eml2pdf", "Convert .eml files to PDF."),
-        Format::Png => ("eml2png", "Convert .eml files to PNG."),
-        Format::Jpg => ("eml2jpg", "Convert .eml files to JPG."),
-        Format::Html => ("eml2html", "Convert .eml files to HTML."),
+        Format::Pdf => ("eml2pdf", "Convert .eml or .msg files to PDF."),
+        Format::Png => ("eml2png", "Convert .eml or .msg files to PNG."),
+        Format::Jpg => ("eml2jpg", "Convert .eml or .msg files to JPG."),
+        Format::Html => ("eml2html", "Convert .eml or .msg files to HTML."),
     };
     let cmd = FormatCli::command().name(name).bin_name(name).about(about);
     let matches = cmd.get_matches();
@@ -145,7 +145,7 @@ fn auto_setup() {
         && let Ok(Some(_)) = integrations::auto_install_macos()
     {
         eprintln!(
-            "doteml: added the Finder Quick Action: right-click an .eml file -> Quick Actions -> {} \
+            "doteml: added the Finder Quick Action: right-click an .eml or .msg file -> Quick Actions -> {} \
              (remove it with `doteml uninstall`)",
             integrations::ACTION_NAME
         );
@@ -303,7 +303,7 @@ fn run_doctor(backend: BackendChoice, fix: bool) -> ExitCode {
                 if fix && !(installed && shown) {
                     match integrations::install_macos() {
                         Ok(_) => println!(
-                            "Finder:   Quick Action \"{}\" fixed: right-click an .eml file -> \
+                            "Finder:   Quick Action \"{}\" fixed: right-click an .eml or .msg file -> \
                              Quick Actions",
                             integrations::ACTION_NAME
                         ),
@@ -418,7 +418,7 @@ fn print_report(r: &verify::VerifyReport) {
             mark(c.matches)
         );
         if !c.matches {
-            println!("  {:<11} {}  (from the embedded .eml)", "", c.parsed);
+            println!("  {:<11} {}  (from the embedded file)", "", c.parsed);
         }
     }
     if r.ok {
@@ -433,17 +433,21 @@ fn run_install() -> ExitCode {
         integrations::install_macos().map(|p| {
             (
                 p,
-                "Right-click .eml files -> Quick Actions -> Convert EML to PDF",
+                "Right-click .eml or .msg files -> Quick Actions -> Convert EML to PDF",
             )
         })
     } else if cfg!(windows) {
-        integrations::install_windows_sendto()
-            .map(|p| (p, "Right-click .eml files -> Send to -> Convert EML to PDF"))
+        integrations::install_windows_sendto().map(|p| {
+            (
+                p,
+                "Right-click .eml or .msg files -> Send to -> Convert EML to PDF",
+            )
+        })
     } else {
         integrations::install_linux().map(|p| {
             (
                 p,
-                "Right-click .eml files -> Open With -> Convert EML to PDF",
+                "Right-click .eml or .msg files -> Open With -> Convert EML to PDF",
             )
         })
     };

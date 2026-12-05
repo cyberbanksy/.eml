@@ -14,6 +14,9 @@ pub struct Attachment {
     pub content_type: String,
     pub data: Vec<u8>,
     pub content_id: Option<String>,
+    /// Byte size to show when the attachment is listed but its bytes are not
+    /// stored, as with an embedded message left inside a `.msg` file.
+    pub display_size: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -31,6 +34,13 @@ pub struct ParsedEmail {
     pub attachments: Vec<Attachment>,
     /// Parsed Date header, kept for PDF metadata.
     pub date_parts: Option<mail_parser::DateTime>,
+}
+
+impl Attachment {
+    /// Size printed in the header block.
+    pub fn display_len(&self) -> usize {
+        self.display_size.unwrap_or(self.data.len())
+    }
 }
 
 impl ParsedEmail {
@@ -150,6 +160,7 @@ fn classify(part: &MessagePart<'_>, parsed: &mut ParsedEmail) {
                 .content_id()
                 .map(|s| s.trim().trim_matches(['<', '>']).to_string())
                 .filter(|s| !s.is_empty()),
+            display_size: None,
         });
     }
 }
@@ -187,7 +198,7 @@ fn address_header(msg: &Message<'_>, name: HeaderName<'_>) -> String {
     }
 }
 
-fn format_addr(name: Option<&str>, email: Option<&str>) -> String {
+pub(crate) fn format_addr(name: Option<&str>, email: Option<&str>) -> String {
     let name = name.map(|n| {
         if n.contains([',', ';', ':', '<', '>', '@', '"']) {
             format!("\"{}\"", n.replace('"', "\\\""))

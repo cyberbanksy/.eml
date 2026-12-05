@@ -168,7 +168,7 @@ pub fn header_block(eml: &ParsedEmail) -> String {
     let attachments = eml
         .listed_attachments()
         .iter()
-        .map(|a| format!("{} ({} bytes)", a.filename, thousands(a.data.len())))
+        .map(|a| format!("{} ({} bytes)", a.filename, thousands(a.display_len())))
         .collect::<Vec<_>>()
         .join(", ");
     let rows = [

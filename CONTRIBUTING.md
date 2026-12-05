@@ -30,7 +30,8 @@ cargo clippy --target aarch64-apple-darwin --all-targets -- -D warnings
 cargo install cargo-fuzz
 mkdir -p fuzz/corpus/eml
 cargo +nightly fuzz run eml fuzz/corpus/eml tests/fixtures   # email parsing and page building
-cargo +nightly fuzz run pdf                                  # embedded-.eml extraction from PDFs
+cargo +nightly fuzz run msg                                  # Outlook .msg parsing and page building
+cargo +nightly fuzz run pdf                                  # embedded source extraction from PDFs
 ```
 
 CI runs each target for a minute on every push.

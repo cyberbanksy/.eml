@@ -72,12 +72,14 @@ fn cid_exact_match() {
                 content_type: "image/png".into(),
                 data: b"A".to_vec(),
                 content_id: Some("a".into()),
+                display_size: None,
             },
             Attachment {
                 filename: "ab.png".into(),
                 content_type: "image/png".into(),
                 data: b"B".to_vec(),
                 content_id: Some("ab".into()),
+                display_size: None,
             },
         ],
         ..Default::default()
@@ -114,6 +116,7 @@ fn metadata_rows() {
             content_type: "application/pdf".into(),
             data: b"12345".to_vec(),
             content_id: None,
+            display_size: None,
         }],
         ..Default::default()
     };
@@ -132,6 +135,7 @@ fn content_type_injection_is_escaped() {
             content_type: r#"image/png" onerror="x" data-z="#.into(),
             data: b"A".to_vec(),
             content_id: Some("a".into()),
+            display_size: None,
         }],
         ..Default::default()
     };
@@ -163,6 +167,7 @@ fn huge_inline_image_not_embedded() {
             content_type: "image/png".into(),
             data: vec![0; doteml::html::MAX_INLINE_IMAGE_BYTES + 1],
             content_id: Some("big".into()),
+            display_size: None,
         }],
         ..Default::default()
     };

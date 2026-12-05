@@ -2,7 +2,7 @@
 
 # .eml
 
-**Turn `.eml` files into PDF, PNG, JPG, or HTML — from the terminal or a right-click. One small binary.**
+**Turn `.eml` and Outlook `.msg` files into PDF, PNG, JPG, or HTML — from the terminal or a right-click. One small binary.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/cyberbanksy/.eml/ci.yml?branch=main&style=flat-square)](https://github.com/cyberbanksy/.eml/actions)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/cyberbanksy/.eml/badge)](https://scorecard.dev/viewer/?uri=github.com/cyberbanksy/.eml)
@@ -13,7 +13,7 @@
 
 ---
 
-- **Self-verifying PDFs** — the original `.eml` is embedded inside the PDF with its SHA-256, and `doteml verify` proves the two still match.
+- **Self-verifying PDFs** — the original `.eml` or `.msg` is embedded inside the PDF with its SHA-256, and `doteml verify` proves the two still match.
 - **Nothing else to install** — a single Rust binary. Renders with the engine your OS already has: WebKit on macOS, Edge on Windows, Chrome/Chromium on Linux.
 - **Safe to open** — JavaScript off and redirects stripped. Web images load so the PDF looks like the email did in your mail app; add `--no-remote-images` for a PDF that contacts nothing and keeps tracking pixels from firing.
 - **Right-click on every OS** — Finder Quick Action, Windows *Send to*, Linux *Open With*.
@@ -43,7 +43,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/cyberbanksy/.eml/r
 
 **From crates.io** (Rust 1.88+): `cargo install doteml`
 
-Then run `doteml doctor` to confirm a rendering engine was found. On macOS that first run also adds the Finder Quick Action: right-click an `.eml` file → **Quick Actions** → **Convert EML to PDF**.
+Then run `doteml doctor` to confirm a rendering engine was found. On macOS that first run also adds the Finder Quick Action: right-click an `.eml` or `.msg` file → **Quick Actions** → **Convert EML to PDF**.
 
 <details>
 <summary>Notes</summary>
@@ -59,6 +59,7 @@ Then run `doteml doctor` to confirm a rendering engine was found. On macOS that 
 
 ```bash
 doteml message.eml              # -> message.pdf
+doteml file.msg                 # Outlook .msg, same outputs
 doteml -f png message.eml       # -> message.png
 doteml -f jpg -q 70 *.eml       # batch, JPG quality 70
 doteml -f html message.eml      # standalone HTML, images inlined
@@ -72,9 +73,11 @@ doteml verify message.pdf       # check the PDF against the email embedded in it
 
 Every PDF carries:
 
-- the **original `.eml`** as an attachment (visible in Acrobat, Preview, and `pdfdetach`),
+- the **original file** (`.eml` or `.msg`) as an attachment (visible in Acrobat, Preview, and `pdfdetach`),
 - its **SHA-256** and size in the document properties,
 - the email's **From, To, Cc, Date, and Message-ID** in the document properties, and printed on the page.
+
+For a `.msg`, the PDF embeds that `.msg` unchanged, not a conversion to `.eml`. `doteml verify` re-reads it and checks the same headers. The document properties keep the names `EmlSHA256`, `EmlFileName`, and `EmlSize` for both kinds of source file. `--extract` writes the embedded file back out under its original name.
 
 ```text
 $ doteml verify legoland.pdf
@@ -106,7 +109,7 @@ With WebKit, a PDF is one page as tall as the email (no awkward page breaks); us
 
 **Firefox.** `--backend firefox` (or `gecko`) renders with Firefox 140+ or another Gecko browser (Firefox ESR, Developer Edition, Nightly, LibreWolf), over WebDriver BiDi in a throwaway headless profile with page scripts off. Point at a specific one with `DOTEML_FIREFOX=/path/to/firefox`. PDFs are US Letter pages, as with Chrome. When no Chrome-family browser is installed, `auto` uses Firefox. Firefox has no private pipe, so while it runs it listens on a random port on 127.0.0.1; doteml takes the browser's only WebDriver session as soon as the port opens, so no other program can drive it. The Snap package of Firefox may not be able to read doteml's temporary profile; if it fails to start, use Mozilla's own build or apt package.
 
-Inputs larger than 100 MB are refused, and inline images over 25 MB are left out, to keep memory use bounded.
+Inputs larger than 100 MB are refused, and inline images over 25 MB are left out, to keep memory use bounded. The same caps apply to `.msg`, including decompressed RTF.
 
 ## Right-click integration
 
@@ -118,19 +121,29 @@ doteml install     # remove with: doteml uninstall
 
 | OS | Where it appears |
 |----|------------------|
-| **macOS** | Right-click → Quick Actions → **Convert EML to PDF** |
-| **Windows** | Right-click → Send to → **Convert EML to PDF** (no admin needed) |
-| **Linux** | Right-click → Open With → **Convert EML to PDF** |
+| **macOS** | Right-click → Quick Actions → **Convert EML to PDF** (`.eml`, and `.msg` where Outlook's file type is registered) |
+| **Windows** | Right-click → Send to → **Convert EML to PDF** (no admin needed; Send To passes whatever you select, including `.msg`) |
+| **Linux** | Right-click → Open With → **Convert EML to PDF** (`.eml` and `application/vnd.ms-outlook`) |
 
 The action runs this binary by its full path, so it works even when `doteml` isn't on Finder's or Explorer's `PATH`.
 
-The right-click action loads the email's web images, so the PDF looks the way the email did in your mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml --no-remote-images` from the terminal. A Quick Action installed by doteml 0.2.4 or earlier is updated the next time doteml runs; on Windows and Linux, run `doteml install` again.
+The right-click action loads the email's web images, so the PDF looks the way the email did in your mail app. Opening those images tells the sender's server the email was viewed, as it does in a mail app that shows images. For a PDF that contacts nothing, run `doteml --no-remote-images` from the terminal. A Quick Action installed by an earlier doteml is updated the next time doteml runs, including accepting `.msg`. On Windows and Linux, run `doteml install` again.
 
 ## What's preserved
 
 Every output starts with a header block: **Subject, From, To, Cc, Bcc, Reply-To, Date, Message-ID**, and a list of attachments (name and size). Inline `cid:` images are embedded. Headers are shown as written in the email, except that Unicode direction-override characters (used to disguise addresses) are removed from the display.
 
-Attachments other than the email itself aren't rendered — keep the `.eml` (or extract it from the PDF) if you need them.
+Attachments other than the email itself aren't rendered — keep the `.eml` or `.msg` (or extract it from the PDF) if you need them.
+
+### Outlook `.msg`
+
+`doteml file.msg` reads the OLE compound file and maps it onto the same message the `.eml` parser produces: From, To, Cc, Bcc, Reply-To, Date, Message-ID, Subject, HTML or plain body, inline images by content id, and the attachment list. An attached `.msg` is listed with the others (name and size) and is not opened.
+
+Bodies stored only as compressed RTF are decompressed ([MS-OXRTFCP]). If that RTF is Outlook's encapsulated HTML (`\fromhtml`), the HTML is what gets rendered. Otherwise the RTF is reduced to text. A bad checksum, an unknown compression type, or an uncompressed claim over 100 MB drops the RTF body. Pictures and OLE objects inside the RTF are not drawn; inline images still work when they are attachments with a content id.
+
+Text uses the message's Internet code page or message code page, via the Encoding Standard. A code page that standard does not include, or that it treats as unsafe, is read as windows-1252. A `<meta charset>` in the HTML is honored. MAPI times are UTC; when the file also has transport headers, the Date line keeps the zone from those headers.
+
+Encrypted or rights-managed messages show only the body stored in the file, which may be empty. `winmail.dat` is listed as an attachment and not unpacked.
 
 ## Options
 

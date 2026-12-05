@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Outlook `.msg` input. `doteml file.msg` uses the same header block, sandboxed body, and PDF, PNG, JPG, and HTML output as `.eml`. The PDF embeds the original `.msg`; `doteml verify` checks that file. See the README for RTF, code page, and embedded-message limits.
+
 ## 0.2.6 - 2026-12-03
 
 ### Added
