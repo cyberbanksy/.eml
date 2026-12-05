@@ -317,6 +317,189 @@ fn cli_notes_web_images_left_out() {
 }
 
 #[test]
+fn cli_notes_stylesheet_href_but_not_a_link() {
+    let (d, p) =
+        security_eml(r#"<link rel="stylesheet" href="https://cdn.example/a.css"><p>hi</p>"#);
+    let out = d.path().join("o.html");
+    doteml()
+        .args(["-f", "html", "--no-remote-images", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("--no-remote-images"));
+
+    let (d, p) = security_eml(r#"<a href="https://example.com">a link</a><p>hi</p>"#);
+    let out = d.path().join("o.html");
+    doteml()
+        .args(["-f", "html", "--no-remote-images", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("Note:").not());
+}
+
+#[test]
+fn verify_extract_normal_name_stays_in_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("in.pdf");
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    pdf_with_embedded(&pdf, "message.eml", b"embedded-bytes");
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&out)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stdout(contains("extracted "));
+    let extracted = out.join("message.eml");
+    assert_eq!(std::fs::read(&extracted).unwrap(), b"embedded-bytes");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&extracted).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[test]
+fn verify_extract_absolute_and_parent_names_stay_in_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+
+    let outside = std::env::temp_dir().join(format!(
+        "doteml-pwn-abs-{}-{}.eml",
+        std::process::id(),
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
+    let _cleanup = RemoveOnDrop(&outside);
+    let _ = std::fs::remove_file(&outside);
+
+    let pdf = dir.path().join("abs.pdf");
+    pdf_with_embedded(&pdf, &outside.to_string_lossy(), b"abs-secret");
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&out)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stdout(contains("extracted "));
+    assert!(
+        !outside.exists(),
+        "wrote outside the directory at {}",
+        outside.display()
+    );
+    let base = outside.file_name().unwrap();
+    assert_eq!(std::fs::read(out.join(base)).unwrap(), b"abs-secret");
+
+    let pdf = dir.path().join("parent.pdf");
+    pdf_with_embedded(&pdf, "../doteml-escaped.eml", b"parent-secret");
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&out)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stdout(contains("extracted "));
+    assert!(
+        !dir.path().join("doteml-escaped.eml").exists(),
+        "parent traversal wrote next to the extract directory"
+    );
+    assert_eq!(
+        std::fs::read(out.join("doteml-escaped.eml")).unwrap(),
+        b"parent-secret"
+    );
+
+    let pdf = dir.path().join("nested.pdf");
+    pdf_with_embedded(&pdf, "foo/../../doteml-nested.eml", b"nested-secret");
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&out)
+        .arg(&pdf)
+        .assert()
+        .code(1);
+    assert!(!dir.path().join("doteml-nested.eml").exists());
+    assert_eq!(
+        std::fs::read(out.join("doteml-nested.eml")).unwrap(),
+        b"nested-secret"
+    );
+}
+
+#[test]
+fn verify_extract_rejects_empty_dot_and_dotdot() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    for name in ["", ".", "..", "foo/.."] {
+        let pdf = dir.path().join(format!("bad-{}.pdf", name.len()));
+        pdf_with_embedded(&pdf, name, b"nope");
+        doteml()
+            .args(["verify", "--extract"])
+            .arg(&out)
+            .arg(&pdf)
+            .assert()
+            .code(1)
+            .stderr(contains("refusing to extract"))
+            .stdout(predicates::str::contains("extracted ").not());
+    }
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+}
+
+#[test]
+fn verify_extract_refuses_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let existing = out.join("message.eml");
+    std::fs::write(&existing, b"keep").unwrap();
+    let pdf = dir.path().join("in.pdf");
+    pdf_with_embedded(&pdf, "message.eml", b"new");
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&out)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stderr(contains("refusing to overwrite"));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_extract_refuses_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let precious = dir.path().join("precious.eml");
+    std::fs::write(&precious, b"keep").unwrap();
+    let link = out.join("message.eml");
+    std::os::unix::fs::symlink(&precious, &link).unwrap();
+    let pdf = dir.path().join("in.pdf");
+    pdf_with_embedded(&pdf, "message.eml", b"new");
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&out)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stderr(contains("symlink"));
+    assert_eq!(std::fs::read(&precious).unwrap(), b"keep");
+}
+
+struct RemoveOnDrop<'a>(&'a std::path::Path);
+
+impl Drop for RemoveOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
+#[test]
 fn cli_no_note_without_web_images() {
     let (d, p) = security_eml("<p>hi</p>");
     let out = d.path().join("o.html");

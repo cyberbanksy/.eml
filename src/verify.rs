@@ -66,6 +66,60 @@ fn name_tree<'a>(doc: &'a Document, node: &'a Dictionary, out: &mut Vec<(String,
     }
 }
 
+/// Where to write an embedded file when the user passed a directory.
+///
+/// Only the final path component of `embedded_name` is used. Empty names, `.`
+/// and `..` are rejected, and the result is a direct child of `dir`.
+pub(crate) fn extract_destination(dir: &Path, embedded_name: &str) -> Result<PathBuf> {
+    let Some(name) = file_name_only(embedded_name) else {
+        return Err(Error::Verify(format!(
+            "refusing to extract embedded file {embedded_name:?}: name must be a single file name"
+        )));
+    };
+    if !dir.is_dir() {
+        return Err(Error::Verify(format!(
+            "extract path is not a directory: {}",
+            dir.display()
+        )));
+    }
+    let dest = dir.join(name);
+    if !path_stays_in_dir(dir, &dest) {
+        return Err(Error::Verify(format!(
+            "refusing to extract outside {}",
+            dir.display()
+        )));
+    }
+    Ok(dest)
+}
+
+/// Final component of `name`, or `None` for empty, `.`, `..`, or a name with no file component.
+fn file_name_only(name: &str) -> Option<&str> {
+    if name.is_empty() || name.contains('\0') {
+        return None;
+    }
+    let base = Path::new(name).file_name()?.to_str()?;
+    if base.is_empty()
+        || base == "."
+        || base == ".."
+        || base.contains('/')
+        || base.contains('\\')
+        || base.contains('\0')
+    {
+        return None;
+    }
+    Some(base)
+}
+
+fn path_stays_in_dir(dir: &Path, dest: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else {
+        return false;
+    };
+    let Some(parent) = dest.parent() else {
+        return false;
+    };
+    parent.canonicalize().is_ok_and(|parent| parent == dir)
+}
+
 /// The embedded `.eml` (file name, bytes), if this PDF has one.
 pub fn extract_embedded_eml(doc: &Document) -> Result<Option<(String, Vec<u8>)>> {
     let catalog = doc.catalog()?;
@@ -156,4 +210,43 @@ pub fn verify_pdf(path: &Path) -> Result<VerifyReport> {
         ok,
         eml: bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_destination_uses_only_the_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        assert_eq!(
+            extract_destination(base, "message.eml").unwrap(),
+            base.join("message.eml")
+        );
+        assert_eq!(
+            extract_destination(base, "/tmp/x.eml").unwrap(),
+            base.join("x.eml")
+        );
+        assert_eq!(
+            extract_destination(base, "../x.eml").unwrap(),
+            base.join("x.eml")
+        );
+        assert_eq!(
+            extract_destination(base, "foo/bar.eml").unwrap(),
+            base.join("bar.eml")
+        );
+        assert_eq!(
+            extract_destination(base, "foo/../../x.eml").unwrap(),
+            base.join("x.eml")
+        );
+        // A trailing "." is not itself a file name; the component before it is.
+        assert_eq!(
+            extract_destination(base, "foo/.").unwrap(),
+            base.join("foo")
+        );
+        for bad in ["", ".", "..", "foo/..", "/", "a\0b", "dir/../.."] {
+            assert!(extract_destination(base, bad).is_err(), "accepted {bad:?}");
+        }
+    }
 }

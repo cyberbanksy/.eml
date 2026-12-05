@@ -45,10 +45,26 @@ pub fn reject_symlink(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// On Unix, mode 0600 so other users on a shared machine cannot read the file.
+pub fn set_owner_only(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 /// Write an output file, refusing symlinks at the destination.
+/// On Unix the file is mode 0600, including when an existing file is replaced.
 pub fn write_output(path: &Path, data: &[u8]) -> Result<()> {
     reject_symlink(path)?;
-    std::fs::write(path, data)?;
+    write_private(path, data)?;
+    set_owner_only(path)?;
     Ok(())
 }
 
@@ -81,5 +97,24 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(write_output(&link, b"clobber").is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn output_is_owner_only_even_when_replacing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("out.html");
+        write_output(&file, b"secret").unwrap();
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_output(&file, b"secret2").unwrap();
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"secret2");
     }
 }

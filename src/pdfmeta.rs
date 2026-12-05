@@ -169,12 +169,39 @@ pub fn write_pdf_metadata(pdf: &Path, eml: &ParsedEmail, source: EmlSource<'_>) 
 
     // Write beside the original, then swap, so a failure never leaves a truncated PDF.
     let tmp = pdf.with_extension("pdf.tmp");
+    crate::fsutil::reject_symlink(&tmp)?;
     doc.save(&tmp)?;
-    if std::fs::rename(&tmp, pdf).is_err() {
-        std::fs::remove_file(pdf)?;
-        std::fs::rename(&tmp, pdf)?;
+    if let Err(err) = (|| -> Result<()> {
+        // lopdf creates the temp file with the process umask (0644). The temp
+        // file holds the message, and rename keeps this mode.
+        crate::fsutil::set_owner_only(&tmp)?;
+        replace_pdf(&tmp, pdf)?;
+        crate::fsutil::set_owner_only(pdf)?;
+        Ok(())
+    })() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
     }
     Ok(())
+}
+
+/// Replace `pdf` with `tmp`.
+///
+/// Unix `rename` replaces `pdf`. Windows `rename` does not when the destination
+/// exists, and a cross-device `rename` fails with EXDEV. Copy onto `pdf` in
+/// those cases. Never delete `pdf` first: if the fallback fails, the rendered
+/// file is still there.
+fn replace_pdf(tmp: &Path, pdf: &Path) -> Result<()> {
+    if std::fs::rename(tmp, pdf).is_ok() {
+        return Ok(());
+    }
+    let copied = (|| -> Result<()> {
+        crate::fsutil::reject_symlink(pdf)?;
+        std::fs::copy(tmp, pdf)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(tmp);
+    copied
 }
 
 #[cfg(test)]
@@ -186,5 +213,43 @@ mod tests {
         for s in ["plain", "Ends Tonight 🚨", "José"] {
             assert_eq!(pdf_text_decode(&pdf_text(s)).as_deref(), Some(s));
         }
+    }
+
+    #[test]
+    fn replace_overwrites_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.pdf");
+        let tmp = dir.path().join("a.pdf.tmp");
+        std::fs::write(&dest, b"original-render").unwrap();
+        std::fs::write(&tmp, b"rewritten-pdf").unwrap();
+        replace_pdf(&tmp, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"rewritten-pdf");
+        assert!(!tmp.exists());
+    }
+
+    /// `rename` across devices fails. The old fallback deleted the destination
+    /// and then failed the second rename, leaving no output.
+    #[cfg(unix)]
+    #[test]
+    fn replace_across_devices_keeps_an_output() {
+        use std::os::unix::fs::MetadataExt;
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() {
+            return;
+        }
+        let Ok(tmp_dir) = tempfile::tempdir_in(shm) else {
+            return;
+        };
+        let dest_dir = tempfile::tempdir().unwrap();
+        let dest = dest_dir.path().join("out.pdf");
+        let tmp = tmp_dir.path().join("out.pdf.tmp");
+        std::fs::write(&dest, b"original-render").unwrap();
+        std::fs::write(&tmp, b"rewritten-pdf").unwrap();
+        if std::fs::metadata(&dest).unwrap().dev() == std::fs::metadata(&tmp).unwrap().dev() {
+            return;
+        }
+        replace_pdf(&tmp, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"rewritten-pdf");
+        assert!(!tmp.exists());
     }
 }

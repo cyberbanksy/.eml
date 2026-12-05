@@ -153,6 +153,65 @@ pub fn has_red(px: &(u32, u32, Vec<u8>), from: u32, to: u32) -> bool {
     })
 }
 
+/// A one-page PDF with an embedded file named `name` (the name is not sanitized).
+pub fn pdf_with_embedded(path: &Path, name: &str, bytes: &[u8]) {
+    use lopdf::{Dictionary, Document, Object, Stream};
+
+    let mut doc = Document::with_version("1.4");
+    let pages_id = doc.new_object_id();
+    let mut page = Dictionary::new();
+    page.set("Type", Object::Name(b"Page".to_vec()));
+    page.set("Parent", Object::Reference(pages_id));
+    page.set(
+        "MediaBox",
+        Object::Array(vec![
+            Object::Integer(0),
+            Object::Integer(0),
+            Object::Integer(200),
+            Object::Integer(200),
+        ]),
+    );
+    let page_id = doc.add_object(Object::Dictionary(page));
+    let mut pages = Dictionary::new();
+    pages.set("Type", Object::Name(b"Pages".to_vec()));
+    pages.set("Kids", Object::Array(vec![Object::Reference(page_id)]));
+    pages.set("Count", Object::Integer(1));
+    doc.set_object(pages_id, Object::Dictionary(pages));
+
+    let mut stream_dict = Dictionary::new();
+    stream_dict.set("Type", Object::Name(b"EmbeddedFile".to_vec()));
+    stream_dict.set("Subtype", Object::Name(b"message/rfc822".to_vec()));
+    let stream_id = doc.add_object(Stream::new(stream_dict, bytes.to_vec()));
+
+    let mut ef = Dictionary::new();
+    ef.set("F", Object::Reference(stream_id));
+    let mut spec = Dictionary::new();
+    spec.set("Type", Object::Name(b"Filespec".to_vec()));
+    spec.set("F", Object::string_literal(name));
+    spec.set("UF", Object::string_literal(name));
+    spec.set("AFRelationship", Object::Name(b"Source".to_vec()));
+    spec.set("EF", Object::Dictionary(ef));
+    let spec_id = doc.add_object(spec);
+
+    let mut catalog = Dictionary::new();
+    catalog.set("Type", Object::Name(b"Catalog".to_vec()));
+    catalog.set("Pages", Object::Reference(pages_id));
+    let mut tree = Dictionary::new();
+    tree.set(
+        "Names",
+        Object::Array(vec![
+            Object::string_literal(name),
+            Object::Reference(spec_id),
+        ]),
+    );
+    let mut names = Dictionary::new();
+    names.set("EmbeddedFiles", Object::Dictionary(tree));
+    catalog.set("Names", Object::Dictionary(names));
+    let catalog_id = doc.add_object(Object::Dictionary(catalog));
+    doc.trailer.set("Root", Object::Reference(catalog_id));
+    doc.save(path).unwrap();
+}
+
 /// A body that tries to paint a fake From line over doteml's header.
 pub const OVERLAY_ATTACK: &str = r#"<style>#doteml-hdr{display:none}html,body{margin-top:-600px}</style>
 <div style="position:fixed;top:0;left:0;width:100%;height:600px;background:#ff0000;z-index:2147483647">

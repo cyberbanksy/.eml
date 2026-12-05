@@ -202,6 +202,18 @@ fn finds_remote_content() {
     assert!(remote(
         r#"<style>@import "https://x.example/a.css";</style>"#
     ));
+    assert!(remote(
+        r#"<link rel="stylesheet" href="https://cdn.example/a.css">"#
+    ));
+    assert!(remote(
+        r#"<link href='//cdn.example/a.css' rel="stylesheet">"#
+    ));
+    assert!(remote(r#"<image href="https://cdn.example/a.png"/>"#));
+    assert!(remote(r#"<use href="https://cdn.example/a.svg#x"/>"#));
+    assert!(remote(
+        r#"<object data="https://cdn.example/a.pdf"></object>"#
+    ));
+    assert!(remote(r#"<object data = '//cdn.example/a.pdf'></object>"#));
     assert!(!remote(
         r#"<img src="cid:logo@x"><img src="data:image/png;base64,AAAA">"#
     ));
