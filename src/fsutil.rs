@@ -103,10 +103,13 @@ fn io_other(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
 }
 
-/// Create every missing directory in `path`, refusing `..` and existing symlinks.
+/// Create every missing directory in `path`.
 ///
-/// `create_dir_all` would follow a symlink already on the path and write outside
-/// the directory the caller named.
+/// `..` is refused. A symlink that is the directory itself, or the parent of a
+/// directory this call would create, is refused, so a planted link cannot redirect
+/// the new directory. A symlink already above that (macOS `/var` → `/private/var`,
+/// or `/tmp`) is left alone: temp files live under it, and the final component is
+/// still a real directory.
 pub fn create_dir_all_nofollow(path: &Path) -> Result<()> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(io_other(format!(
@@ -114,11 +117,18 @@ pub fn create_dir_all_nofollow(path: &Path) -> Result<()> {
             path.display()
         )));
     }
+    let parts: Vec<Component<'_>> = path.components().collect();
     let mut cur = PathBuf::new();
-    for component in path.components() {
+    for (i, component) in parts.iter().copied().enumerate() {
         match component {
-            Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
-            Component::RootDir => cur.push(component),
+            Component::Prefix(prefix) => {
+                cur.push(prefix.as_os_str());
+                continue;
+            }
+            Component::RootDir => {
+                cur.push(component);
+                continue;
+            }
             Component::CurDir => continue,
             Component::ParentDir => unreachable!("rejected above"),
             Component::Normal(part) => cur.push(part),
@@ -126,18 +136,31 @@ pub fn create_dir_all_nofollow(path: &Path) -> Result<()> {
         if cur.as_os_str().is_empty() {
             continue;
         }
+        let last = !parts[i + 1..]
+            .iter()
+            .any(|c| matches!(c, Component::Normal(_)));
         match std::fs::symlink_metadata(&cur) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if meta.file_type().is_symlink() && last => {
                 return Err(io_other(format!(
                     "refusing to follow symlink: {}",
                     cur.display()
                 )));
             }
+            Ok(meta) if meta.file_type().is_symlink() => {}
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => {
                 return Err(io_other(format!("not a directory: {}", cur.display())));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(parent) = cur.parent()
+                    && let Ok(parent_meta) = std::fs::symlink_metadata(parent)
+                    && parent_meta.file_type().is_symlink()
+                {
+                    return Err(io_other(format!(
+                        "refusing to follow symlink: {}",
+                        parent.display()
+                    )));
+                }
                 std::fs::create_dir(&cur)?;
             }
             Err(e) => return Err(e.into()),
