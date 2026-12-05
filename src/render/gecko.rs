@@ -14,16 +14,13 @@ use crate::browser::{FIREFOX_DOWNLOAD_URL, FIREFOX_MIN_VERSION, find_firefox};
 use crate::error::{Error, Result};
 use crate::fsutil::{private_tempdir, write_output, write_private};
 use crate::html::RESIZE_SCRIPT;
+use crate::page::PDF_MARGIN_CM;
 
 /// Remote request destinations `--allow-remote` permits (Fetch `destination` values).
 const REMOTE_DESTINATIONS: [&str; 3] = ["image", "style", "font"];
 /// Firefox's first start on Windows (new profile, software compositor) can take well
 /// over Chrome's 30 seconds.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
-/// US Letter with 0.4 in margins, in the centimetres BiDi uses.
-const PAGE_WIDTH_CM: f64 = 21.59;
-const PAGE_HEIGHT_CM: f64 = 27.94;
-const MARGIN_CM: f64 = 1.016;
 
 pub(crate) struct GeckoBackend {
     browser: Firefox,
@@ -225,13 +222,17 @@ impl Backend for GeckoBackend {
             )?)?;
 
             let data = match fmt {
-                RenderFormat::Pdf => b.send(
-                    "browsingContext.print",
-                    json!({"context": context, "background": true, "shrinkToFit": true,
-                           "page": {"width": PAGE_WIDTH_CM, "height": PAGE_HEIGHT_CM},
-                           "margin": {"top": MARGIN_CM, "bottom": MARGIN_CM,
-                                      "left": MARGIN_CM, "right": MARGIN_CM}}),
-                )?,
+                RenderFormat::Pdf => {
+                    let (width, height) = self.opts.page.centimetres();
+                    let m = PDF_MARGIN_CM;
+                    b.send(
+                        "browsingContext.print",
+                        json!({"context": context, "background": true, "shrinkToFit": true,
+                               "orientation": self.opts.page.gecko_orientation(),
+                               "page": {"width": width, "height": height},
+                               "margin": {"top": m, "bottom": m, "left": m, "right": m}}),
+                    )?
+                }
                 RenderFormat::Png | RenderFormat::Jpg => {
                     let width = number(&b.send(
                         "script.evaluate",

@@ -83,7 +83,7 @@ pub(crate) fn extract_destination(dir: &Path, embedded_name: &str) -> Result<Pat
         )));
     }
     let dest = dir.join(name);
-    if !path_stays_in_dir(dir, &dest) {
+    if !crate::fsutil::path_stays_in_dir(dir, &dest) {
         return Err(Error::Verify(format!(
             "refusing to extract outside {}",
             dir.display()
@@ -108,16 +108,6 @@ fn file_name_only(name: &str) -> Option<&str> {
         return None;
     }
     Some(base)
-}
-
-fn path_stays_in_dir(dir: &Path, dest: &Path) -> bool {
-    let Ok(dir) = dir.canonicalize() else {
-        return false;
-    };
-    let Some(parent) = dest.parent() else {
-        return false;
-    };
-    parent.canonicalize().is_ok_and(|parent| parent == dir)
 }
 
 /// The embedded `.eml` (file name, bytes), if this PDF has one.
