@@ -194,6 +194,38 @@ fn attachments_listed_in_order() {
     assert_eq!(names, ["invite.ics", "doc.pdf"]);
 }
 
+/// Gmail gives every attachment a Content-ID. Only an image the body shows
+/// through `cid:` is inline; the rest are attachments.
+#[test]
+fn image_with_content_id_is_listed_unless_the_body_shows_it() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: photo\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/html\n\n<p>Logo: <img src=\"cid:LOGO@x\"></p>\n\
+         --B\nContent-Type: image/png; name=\"logo.png\"\n\
+         Content-Disposition: inline; filename=\"logo.png\"\n\
+         Content-ID: <logo@x>\n\
+         Content-Transfer-Encoding: base64\n\niVBORw0KGgo=\n\
+         --B\nContent-Type: image/jpeg; name=\"IMG_0001.jpg\"\n\
+         Content-Disposition: attachment; filename=\"IMG_0001.jpg\"\n\
+         X-Attachment-Id: f_abc123\n\
+         Content-ID: <f_abc123>\n\
+         Content-Transfer-Encoding: base64\n\n/9j/4AAQSkZJRg==\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    let names: Vec<_> = e
+        .listed_attachments()
+        .iter()
+        .map(|a| a.filename.clone())
+        .collect();
+    assert_eq!(names, ["IMG_0001.jpg"]);
+    let header = doteml::html::header_block(&e);
+    assert!(header.contains("IMG_0001.jpg"), "{header}");
+    assert!(!header.contains("logo.png"), "{header}");
+}
+
 #[test]
 fn named_html_is_the_body() {
     let (_d, p) = write_eml(
@@ -270,12 +302,88 @@ fn explicit_attachment_text_stays_an_attachment() {
     assert!(!e.body_html().contains("Attached html"));
 }
 
+/// Apple Mail writes text, attachment, text as separate body parts. All of the
+/// text is the message, in order.
 #[test]
-fn second_html_part_stays_an_attachment() {
+fn every_body_part_is_rendered_in_order() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: parts\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/html\n\n<p>before the file</p>\n\
+         --B\nContent-Type: application/pdf; name=\"doc.pdf\"\n\
+         Content-Disposition: inline; filename=\"doc.pdf\"\n\
+         Content-Transfer-Encoding: base64\n\nJVBERi0=\n\
+         --B\nContent-Type: text/html\n\n<p>after the file</p>\n\
+         --B\nContent-Type: text/plain\n\nlist footer <unsubscribe>\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    let body = e.body_html();
+    let (before, after, footer) = (
+        body.find("before the file").expect("first part"),
+        body.find("after the file").expect("second part"),
+        body.find("list footer &lt;unsubscribe&gt;")
+            .expect("plain part, escaped"),
+    );
+    assert!(before < after && after < footer, "{body}");
+    let names: Vec<_> = e.attachments.iter().map(|a| a.filename.as_str()).collect();
+    assert_eq!(names, ["doc.pdf"]);
+}
+
+/// A plain-text message split around an attachment keeps all of its text.
+#[test]
+fn every_plain_part_is_kept() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: parts\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/plain\n\nfirst half\n\
+         --B\nContent-Type: application/pdf; name=\"doc.pdf\"\n\
+         Content-Transfer-Encoding: base64\n\nJVBERi0=\n\
+         --B\nContent-Type: text/plain\n\nsecond half\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.html_body.is_empty(), "{}", e.html_body);
+    assert!(e.text_body.contains("first half"), "{:?}", e.text_body);
+    assert!(e.text_body.contains("second half"), "{:?}", e.text_body);
+    assert_eq!(e.attachments.len(), 1);
+}
+
+/// Two alternatives side by side: each contributes its HTML once, and the
+/// plain renderings are not drawn a second time.
+#[test]
+fn alternatives_are_not_drawn_twice() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: alts\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"M\"\n\n\
+         --M\nContent-Type: multipart/alternative; boundary=\"A\"\n\n\
+         --A\nContent-Type: text/plain\n\nplain one\n\
+         --A\nContent-Type: text/html\n\n<p>html one</p>\n\
+         --A--\n\
+         --M\nContent-Type: multipart/alternative; boundary=\"C\"\n\n\
+         --C\nContent-Type: text/plain\n\nplain two\n\
+         --C\nContent-Type: text/html\n\n<p>html two</p>\n\
+         --C--\n\
+         --M--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    assert!(e.html_body.contains("html one"), "{}", e.html_body);
+    assert!(e.html_body.contains("html two"), "{}", e.html_body);
+    assert!(!e.html_body.contains("plain"), "{}", e.html_body);
+    assert!(e.text_body.contains("plain one"), "{:?}", e.text_body);
+    assert!(e.text_body.contains("plain two"), "{:?}", e.text_body);
+    assert!(e.attachments.is_empty());
+}
+
+#[test]
+fn second_html_in_one_alternative_stays_an_attachment() {
     let (_d, p) = write_eml(
         "m.eml",
         "From: a@example.com\nSubject: two\nMIME-Version: 1.0\n\
-         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         Content-Type: multipart/alternative; boundary=\"B\"\n\n\
          --B\nContent-Type: text/html\n\n<p>main</p>\n\
          --B\nContent-Type: text/html\n\n<p>extra</p>\n\
          --B--\n",
