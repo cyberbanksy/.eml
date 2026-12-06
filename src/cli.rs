@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::convert::{ConvertOptions, Format, convert};
-use crate::fsutil::{create_dir_all_nofollow, reject_symlink, write_output};
+use crate::fsutil::{create_dir_all_nofollow, write_exclusive};
 use crate::page::{Orientation, PageSize, PdfPage};
 use crate::remote::RemoteMode;
 use crate::render::{BackendChoice, RenderOptions, Renderer};
@@ -818,24 +818,25 @@ fn run_verify(pdfs: &[PathBuf], extract: Option<&Path>, json: bool) -> ExitCode 
                     eprintln!("{}: {e}", pdf.display());
                     code = ExitCode::FAILURE;
                 }
-                Ok(dest) => {
-                    if let Err(e) = reject_symlink(&dest) {
-                        eprintln!("{}: {e}", pdf.display());
-                        code = ExitCode::FAILURE;
-                    } else if dest.exists() {
-                        eprintln!(
-                            "{}: refusing to overwrite {}",
-                            pdf.display(),
-                            dest.display()
-                        );
-                        code = ExitCode::FAILURE;
-                    } else if let Err(e) = write_output(&dest, &report.eml) {
-                        eprintln!("{}: {e}", dest.display());
-                        code = ExitCode::FAILURE;
-                    } else if !json {
-                        println!("extracted {}", dest.display());
+                // One exclusive create (O_EXCL, O_NOFOLLOW on Unix): a file or a
+                // symlink that appears at `dest` after a separate check cannot
+                // be written through.
+                Ok(dest) => match write_exclusive(&dest, &report.eml) {
+                    Ok(()) => {
+                        if !json {
+                            println!("extracted {}", dest.display());
+                        }
                     }
-                }
+                    Err(e) => {
+                        let text = e.to_string();
+                        if text.contains(&dest.display().to_string()) {
+                            eprintln!("{}: {text}", pdf.display());
+                        } else {
+                            eprintln!("{}: {text}", dest.display());
+                        }
+                        code = ExitCode::FAILURE;
+                    }
+                },
             }
         }
         if !report.ok && code == ExitCode::SUCCESS {

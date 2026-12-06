@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 - A `.msg` whose RTF body nests thousands of groups no longer takes minutes to read. Each character used to cost as much as the nesting depth.
 - A whitespace-only HTML part in `multipart/alternative` no longer hides a useful text/plain part. The plain part is shown.
 - `doteml verify --extract DIR` keeps the embedded file inside `DIR`. Only the file's base name is used; an empty name, `.` and `..` are rejected.
+- `doteml verify --extract` creates the extracted file in one exclusive step. It used to check that nothing was there and then write, so a file or symlink placed in between could be written through.
 - HTML, PDF, PNG and JPG output is created mode 0600 on Unix, including the PDF written when message metadata is added, and an `.eml` or `.msg` extracted from a PDF. Temporary files were already 0600.
 - Rewriting PDF metadata no longer deletes the rendered PDF when replacing it fails (Windows, or a cross-device rename). The rendered file stays in place unless the replacement succeeds.
 - A message whose body is split into several parts (text, an attachment, more text, as Apple Mail writes it, or a mailing-list footer added as its own part) is rendered whole, in order. Only the first HTML part and the first plain part used to be shown; later ones were listed as files called "attachment". A plain part next to HTML parts is drawn as preformatted text. Inside one `multipart/alternative`, still only one rendering is used.
