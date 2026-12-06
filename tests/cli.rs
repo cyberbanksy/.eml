@@ -809,6 +809,44 @@ fn extract_flag_does_not_swallow_the_only_path() {
     assert!(!d.path().join("out_attachments").exists());
 }
 
+/// An input named `...eml` has the stem `..`. Its attachments must land inside
+/// the chosen directory, not in that directory's parent.
+#[test]
+fn extract_attachments_folder_cannot_be_the_parent_directory() {
+    let d = tempfile::tempdir().unwrap();
+    let with_attachment = |subject: &str, name: &str| {
+        format!(
+            "From: a@example.com\r\nSubject: {subject}\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n\
+             --B\r\nContent-Type: text/plain\r\n\r\nbody\r\n\
+             --B\r\nContent-Type: text/plain\r\n\
+             Content-Disposition: attachment; filename=\"{name}\"\r\n\r\n\
+             planted\r\n\
+             --B--\r\n"
+        )
+    };
+    std::fs::write(d.path().join("a.eml"), with_attachment("first", "note.txt")).unwrap();
+    std::fs::write(d.path().join("...eml"), with_attachment("dots", ".zshenv")).unwrap();
+    doteml()
+        .current_dir(d.path())
+        .args([
+            "-f",
+            "html",
+            "--extract-attachments",
+            "out",
+            "a.eml",
+            "...eml",
+        ])
+        .assert()
+        .success();
+    assert!(
+        !d.path().join(".zshenv").exists(),
+        "an attachment was written beside the attachment directory"
+    );
+    assert!(d.path().join("out/a/note.txt").is_file());
+    assert!(d.path().join("out/message/.zshenv").is_file());
+}
+
 #[test]
 fn extract_attachments_sanitizes_and_refuses_overwrite() {
     let d = tempfile::tempdir().unwrap();
