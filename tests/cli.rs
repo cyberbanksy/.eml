@@ -24,6 +24,23 @@ fn cli_convert() {
     assert!(out.exists());
 }
 
+/// The Windows Send To shortcut passes `--pause` so its console window stays
+/// open until the user has read the result.
+#[test]
+fn pause_waits_for_enter_after_converting() {
+    let (d, p) = simple_eml();
+    let out = d.path().join("paused.html");
+    doteml()
+        .args(["--pause", "-f", "html", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .write_stdin("\n")
+        .assert()
+        .success()
+        .stderr(contains("Press Enter"));
+    assert!(out.exists());
+}
+
 #[test]
 fn cli_version() {
     doteml()

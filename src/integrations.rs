@@ -499,13 +499,36 @@ pub fn refresh_macos_services() {
 
 // --- Windows Send To ---
 
-fn sendto_bat(appdata: &Path) -> PathBuf {
-    appdata
-        .join("Microsoft")
-        .join("Windows")
-        .join("SendTo")
-        .join(format!("{ACTION_NAME}.bat"))
+fn sendto_dir(appdata: &Path) -> PathBuf {
+    appdata.join("Microsoft").join("Windows").join("SendTo")
 }
+
+/// The Send To entry: a shortcut straight to `doteml.exe`. Explorer starts the
+/// program itself and hands it each selected path as one argument.
+fn sendto_shortcut(appdata: &Path) -> PathBuf {
+    sendto_dir(appdata).join(format!("{ACTION_NAME}.lnk"))
+}
+
+/// The entry doteml 0.2.6 and older installed. Explorer runs a batch file
+/// through `cmd.exe` and quotes a path only when it has a space, so `&`, `^`
+/// and `%NAME%` in a file name were read as commands: sending
+/// `Invoice&calc&.eml` ran `calc`. It is removed wherever it is found.
+fn sendto_legacy_bat(appdata: &Path) -> PathBuf {
+    sendto_dir(appdata).join(format!("{ACTION_NAME}.bat"))
+}
+
+/// Keeps the console window open after a right-click conversion, as the old
+/// batch file's `pause` did.
+pub const SENDTO_ARGS: &str = "--pause";
+
+/// Writes the shortcut. The paths travel in the environment, not in the
+/// script text, so nothing in them is parsed as PowerShell.
+const SHORTCUT_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+    $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DOTEML_SHORTCUT); \
+    $s.TargetPath = $env:DOTEML_TARGET; \
+    $s.Arguments = $env:DOTEML_ARGUMENTS; \
+    $s.Description = $env:DOTEML_DESCRIPTION; \
+    $s.Save()";
 
 fn appdata() -> Result<PathBuf> {
     std::env::var_os("APPDATA")
@@ -519,20 +542,79 @@ pub fn install_windows_sendto() -> Result<PathBuf> {
 }
 
 pub fn install_windows_sendto_at(appdata: &Path, exe: &Path) -> Result<PathBuf> {
-    let bat = sendto_bat(appdata);
-    if let Some(parent) = bat.parent() {
-        std::fs::create_dir_all(parent)?;
+    let shortcut = sendto_shortcut(appdata);
+    std::fs::create_dir_all(sendto_dir(appdata))?;
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT])
+        .env("DOTEML_SHORTCUT", &shortcut)
+        .env("DOTEML_TARGET", exe)
+        .env("DOTEML_ARGUMENTS", SENDTO_ARGS)
+        .env("DOTEML_DESCRIPTION", ACTION_NAME)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| {
+            Error::Backend(format!(
+                "cannot run PowerShell to add the Send To entry: {e}"
+            ))
+        })?;
+    if !output.status.success() || !shortcut.exists() {
+        return Err(Error::Backend(format!(
+            "could not create the Send To shortcut: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
     }
-    let exe = exe.to_string_lossy();
-    // Send To passes each path already quoted, so forward %* untouched.
-    let body = format!("\"{exe}\" %*\r\necho.\r\npause\r\n");
-    let content = if exe.is_ascii() {
-        format!("@echo off\r\n{body}")
-    } else {
-        format!("@echo off\r\nchcp 65001 >nul\r\n{body}")
-    };
-    std::fs::write(&bat, content)?;
-    Ok(bat)
+    remove_legacy_sendto_at(appdata)?;
+    Ok(shortcut)
+}
+
+/// Whether the batch file from 0.2.6 or older is still installed.
+pub fn windows_sendto_outdated_at(appdata: &Path) -> bool {
+    sendto_legacy_bat(appdata).exists()
+}
+
+fn remove_legacy_sendto_at(appdata: &Path) -> Result<()> {
+    let bat = sendto_legacy_bat(appdata);
+    if bat.exists() {
+        std::fs::remove_file(bat)?;
+    }
+    Ok(())
+}
+
+/// What [`upgrade_windows_sendto`] did with an old batch-file entry.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SendToUpgrade {
+    /// No old entry was installed.
+    NotNeeded,
+    /// The batch file was replaced by the shortcut.
+    Replaced,
+    /// The shortcut could not be written, so the batch file was only removed.
+    Removed,
+}
+
+/// Replace the batch file an older doteml installed. If the shortcut cannot be
+/// written the batch file still goes: a missing entry is safer than one that
+/// runs commands from a file name.
+pub fn upgrade_windows_sendto_at(appdata: &Path, exe: &Path) -> Result<SendToUpgrade> {
+    if !windows_sendto_outdated_at(appdata) {
+        return Ok(SendToUpgrade::NotNeeded);
+    }
+    if install_windows_sendto_at(appdata, exe).is_ok() {
+        return Ok(SendToUpgrade::Replaced);
+    }
+    remove_legacy_sendto_at(appdata)?;
+    Ok(SendToUpgrade::Removed)
+}
+
+/// [`upgrade_windows_sendto_at`] for the current user. Like the macOS setup, it
+/// does nothing in debug builds or when `DOTEML_NO_AUTO_INSTALL` or `CI` is set.
+pub fn upgrade_windows_sendto() -> Result<SendToUpgrade> {
+    if cfg!(debug_assertions)
+        || std::env::var_os("DOTEML_NO_AUTO_INSTALL").is_some()
+        || std::env::var_os("CI").is_some()
+    {
+        return Ok(SendToUpgrade::NotNeeded);
+    }
+    upgrade_windows_sendto_at(&appdata()?, &exe_path()?)
 }
 
 pub fn uninstall_windows_sendto() -> Result<()> {
@@ -540,11 +622,11 @@ pub fn uninstall_windows_sendto() -> Result<()> {
 }
 
 pub fn uninstall_windows_sendto_at(appdata: &Path) -> Result<()> {
-    let bat = sendto_bat(appdata);
-    if bat.exists() {
-        std::fs::remove_file(bat)?;
+    let shortcut = sendto_shortcut(appdata);
+    if shortcut.exists() {
+        std::fs::remove_file(shortcut)?;
     }
-    Ok(())
+    remove_legacy_sendto_at(appdata)
 }
 
 // --- Linux "Open With" desktop entry ---

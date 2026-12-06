@@ -31,6 +31,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- Windows: the Send To entry could run commands hidden in a file name. It was a batch file, which Explorer runs through `cmd.exe`, quoting a path only when it contains a space. A file named `Invoice&calc&.eml` in a folder without spaces ran `calc` when it was sent to "Convert EML to PDF". Versions 0.2.0 to 0.2.6 are affected, for anyone who ran `doteml install` on Windows. The entry is now a shortcut straight to `doteml.exe`, so Explorer starts the program itself and no shell reads the file names. The old batch file is replaced the next time doteml runs, or removed if the shortcut cannot be written; `doteml install` adds it again.
 - A tampered PDF could make `doteml verify --extract DIR` write the embedded file outside `DIR` (`/tmp/x.eml` or `../x.eml`, because `Path::join` with an absolute path replaces the directory). The destination is now `DIR` plus the embedded file's base name, and it has to stay inside `DIR`.
 - Converted mail was written mode 0644, so other accounts on a shared machine could read it. Output files are mode 0600 on Unix.
 - `--extract-attachments` uses that same inside-directory check. A name from the email cannot leave the destination. The container turns off Chromium's process sandbox (`DOTEML_CHROME_NO_SANDBOX=1`) because Docker's default seccomp profile blocks the user namespaces that sandbox needs. Page scripts stay off, and remote images follow the same rules as on the host.
