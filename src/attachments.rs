@@ -216,17 +216,20 @@ mod tests {
     #[test]
     fn writes_listed_files_and_skips_inline_images() {
         let dir = tempfile::tempdir().unwrap();
-        let eml = email(vec![
+        let mut eml = email(vec![
             attachment("logo.png", "image/png", b"PNG", Some("logo")),
             attachment("../../etc/passwd", "text/plain", b"secret-bytes", None),
             attachment("CON.txt", "text/plain", b"device", None),
+            // Has a Content-ID, but the body does not show it: a real attachment.
+            attachment("photo.jpg", "image/jpeg", b"JPG", Some("f_abc")),
         ]);
+        eml.html_body = r#"<img src="cid:logo">"#.into();
         let written = extract_attachments(&eml, dir.path()).unwrap();
         let names: Vec<_> = written
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["passwd", "_CON.txt"]);
+        assert_eq!(names, ["passwd", "_CON.txt", "photo.jpg"]);
         assert_eq!(std::fs::read(&written[0]).unwrap(), b"secret-bytes");
         assert_eq!(std::fs::read(&written[1]).unwrap(), b"device");
         assert!(!dir.path().join("etc").exists());

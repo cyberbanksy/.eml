@@ -194,6 +194,38 @@ fn attachments_listed_in_order() {
     assert_eq!(names, ["invite.ics", "doc.pdf"]);
 }
 
+/// Gmail gives every attachment a Content-ID. Only an image the body shows
+/// through `cid:` is inline; the rest are attachments.
+#[test]
+fn image_with_content_id_is_listed_unless_the_body_shows_it() {
+    let (_d, p) = write_eml(
+        "m.eml",
+        "From: a@example.com\nSubject: photo\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\n\n\
+         --B\nContent-Type: text/html\n\n<p>Logo: <img src=\"cid:LOGO@x\"></p>\n\
+         --B\nContent-Type: image/png; name=\"logo.png\"\n\
+         Content-Disposition: inline; filename=\"logo.png\"\n\
+         Content-ID: <logo@x>\n\
+         Content-Transfer-Encoding: base64\n\niVBORw0KGgo=\n\
+         --B\nContent-Type: image/jpeg; name=\"IMG_0001.jpg\"\n\
+         Content-Disposition: attachment; filename=\"IMG_0001.jpg\"\n\
+         X-Attachment-Id: f_abc123\n\
+         Content-ID: <f_abc123>\n\
+         Content-Transfer-Encoding: base64\n\n/9j/4AAQSkZJRg==\n\
+         --B--\n",
+    );
+    let e = parse_eml(&p).unwrap();
+    let names: Vec<_> = e
+        .listed_attachments()
+        .iter()
+        .map(|a| a.filename.clone())
+        .collect();
+    assert_eq!(names, ["IMG_0001.jpg"]);
+    let header = doteml::html::header_block(&e);
+    assert!(header.contains("IMG_0001.jpg"), "{header}");
+    assert!(!header.contains("logo.png"), "{header}");
+}
+
 #[test]
 fn named_html_is_the_body() {
     let (_d, p) = write_eml(

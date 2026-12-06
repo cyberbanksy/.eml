@@ -67,12 +67,24 @@ impl ParsedEmail {
             .collect()
     }
 
-    /// Attachments a reader should be told about (excludes inline cid images).
+    /// Attachments a reader should be told about: everything except an image
+    /// the body shows through a `cid:` URL.
+    ///
+    /// A Content-ID alone does not make an image inline. Gmail and Apple Mail
+    /// put one on ordinary attachments, and an image the body never points at
+    /// is not drawn anywhere, so it has to be listed (and extracted).
     pub fn listed_attachments(&self) -> Vec<&Attachment> {
+        let shown = crate::html::referenced_cids(&self.body_html());
         let inline = self.inline_images();
         self.attachments
             .iter()
-            .filter(|a| !inline.values().any(|i| std::ptr::eq(*i, *a)))
+            .filter(|a| {
+                !inline.iter().any(|(cid, image)| {
+                    std::ptr::eq(*image, *a)
+                        && image.data.len() <= crate::html::MAX_INLINE_IMAGE_BYTES
+                        && shown.contains(&cid.to_lowercase())
+                })
+            })
             .collect()
     }
 }

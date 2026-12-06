@@ -748,7 +748,7 @@ fn extract_attachments_sanitizes_and_refuses_overwrite() {
         &eml,
         "From: a@example.com\r\nSubject: att\r\nMIME-Version: 1.0\r\n\
          Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n\
-         --B\r\nContent-Type: text/plain\r\n\r\nbody\r\n\
+         --B\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo\">body\r\n\
          --B\r\nContent-Type: image/png\r\nContent-ID: <logo>\r\n\
          Content-Disposition: inline; filename=\"logo.png\"\r\n\r\nPNG\r\n\
          --B\r\nContent-Type: text/plain\r\n\
