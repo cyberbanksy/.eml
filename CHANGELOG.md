@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Security
+
+- Windows: Chrome and Edge are driven over a private pipe, as on macOS and Linux. They used to be driven over a DevTools port on 127.0.0.1. That port has no authentication, so another account on the same machine could connect to it while doteml ran, read the email being converted, and read files as the user. The pipe needs Chrome or Edge 117 or newer. An older browser, and a doteml started from an administrator prompt (where Chrome relaunches itself and cannot inherit the pipe), still use the port.
+
 ## 0.2.7 - 2026-12-06
 
 ### Added
