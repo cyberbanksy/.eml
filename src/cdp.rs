@@ -277,6 +277,8 @@ impl Browser {
             "--no-default-browser-check",
             "--disable-extensions",
             "--disable-background-networking",
+            // Link targets in the email are not resolved ahead of a click.
+            "--dns-prefetch-disable",
             "--disable-component-update",
             "--disable-sync",
             "--disable-default-apps",

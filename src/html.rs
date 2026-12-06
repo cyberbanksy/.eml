@@ -57,6 +57,12 @@ static CID_RE: LazyLock<Regex> =
 static META_REFRESH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>"#).unwrap());
 static BASE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<base\b[^>]*>").unwrap());
+/// Every `<link>`. None can load under the page policy (stylesheets, icons), and
+/// the hint kinds (`dns-prefetch`, `preconnect`) are not governed by that policy,
+/// so a browser could look up or connect to a host the sender chose.
+static LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<link\b[^>]*>").unwrap());
+/// Asks the browser not to resolve link targets ahead of a click.
+const NO_DNS_PREFETCH: &str = r#"<meta http-equiv="x-dns-prefetch-control" content="off">"#;
 /// An attribute or CSS `url()` that points at a web address (`http:`, `https:` or `//host`).
 /// `href` counts on elements that fetch it (`link`, SVG `image` / `use`). An `<a href>` is
 /// not fetched, so it does not count. `data` counts (`<object data>`).
@@ -238,7 +244,8 @@ pub(crate) fn body_fragment(eml: &ParsedEmail) -> String {
     let body = inline_cids(&eml.body_html(), eml);
     let body = META_REFRESH_RE.replace_all(&body, "");
     let body = BASE_RE.replace_all(&body, "");
-    format!("<style>{BODY_CSS}</style>{body}")
+    let body = LINK_RE.replace_all(&body, "");
+    format!("{NO_DNS_PREFETCH}<style>{BODY_CSS}</style>{body}")
 }
 
 /// Whether the message body loads anything from the web (images, styles, fonts),
@@ -265,6 +272,7 @@ pub(crate) fn assemble(
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\
+         {NO_DNS_PREFETCH}\
          <title>{subject}</title>\
          <meta name=\"author\" content=\"{from}\">\
          <meta name=\"date\" content=\"{date}\">\

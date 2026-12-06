@@ -4,7 +4,7 @@ How doteml handles a message it does not trust. To report a vulnerability, see [
 
 ## Scripts and the page
 
-JavaScript in the message does not run. Refresh redirects (`<meta http-equiv="refresh">`) and `<base>` tags are removed before render. The body sits in an iframe with `sandbox="allow-same-origin"` and no `allow-scripts`. The page Content-Security-Policy allows doteml's frame-sizing script, and only with a nonce from the operating system's random number generator. Images and fonts may come from `data:` URLs. Inline styles are allowed. `http:` and `https:` are never allowed in the page, whatever the image options: doteml fetches the pictures itself and places them in the page as `data:` URLs.
+JavaScript in the message does not run. Refresh redirects (`<meta http-equiv="refresh">`), `<base>` tags, and `<link>` tags (stylesheets, and the `dns-prefetch` and `preconnect` hints) are removed before render. The body sits in an iframe with `sandbox="allow-same-origin"` and no `allow-scripts`. The page Content-Security-Policy allows doteml's frame-sizing script, and only with a nonce from the operating system's random number generator. Images and fonts may come from `data:` URLs. Inline styles are allowed. `http:` and `https:` are never allowed in the page, whatever the image options: doteml fetches the pictures itself and places them in the page as `data:` URLs.
 
 The browser makes no network requests. Chrome and Firefox refuse any request that is not the page itself or a `data:` URL. WebKit uses content rules that block http, https, and WebSocket requests.
 
