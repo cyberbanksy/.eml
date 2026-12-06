@@ -1,27 +1,27 @@
 # frozen_string_literal: true
 
 class Doteml < Formula
-  desc "Convert .eml email files to PDF, PNG, JPG, or HTML"
+  desc "Convert .eml and Outlook .msg email files to PDF, PNG, JPG, or HTML"
   homepage "https://github.com/cyberbanksy/.eml"
-  version "0.2.6"
+  version "0.2.7"
   if OS.mac?
     if Hardware::CPU.arm?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.6/doteml-aarch64-apple-darwin.tar.xz"
-      sha256 "2b725dfc640c20f15883f758786984369a43cfd63f396ee089fa90f8ebfd16b0"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.7/doteml-aarch64-apple-darwin.tar.xz"
+      sha256 "9671074c09c9ad009f970d6b00fe22ce2d645ae6dcfa98c315719f3824905452"
     end
     if Hardware::CPU.intel?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.6/doteml-x86_64-apple-darwin.tar.xz"
-      sha256 "80225aca6342ed6022ed612cf3bb907e00dcd1126c26705ae05fb138108ef66b"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.7/doteml-x86_64-apple-darwin.tar.xz"
+      sha256 "7b4f9c0c39d4eefe08949eb7febcd16573154b24be330fd9dae36f8ab8f2c420"
     end
   end
   if OS.linux?
     if Hardware::CPU.arm?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.6/doteml-aarch64-unknown-linux-gnu.tar.xz"
-      sha256 "5c2ff0007cf3019ec2d451c7a7e208a0df8d83b83f2b97116e08fa588845c8e0"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.7/doteml-aarch64-unknown-linux-gnu.tar.xz"
+      sha256 "2731982f202ec218cb77d9fef27f41e1146aaa59bcc52f9e96ece0d2fbe63bbb"
     end
     if Hardware::CPU.intel?
-      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.6/doteml-x86_64-unknown-linux-gnu.tar.xz"
-      sha256 "1a43606cfd52060fea64b9273f1d5b67f39637740f11bd37f2da83a3b55b863c"
+      url "https://github.com/cyberbanksy/.eml/releases/download/v0.2.7/doteml-x86_64-unknown-linux-gnu.tar.xz"
+      sha256 "da9e289b61c84d4ed998b7ff474abe4bb240285cca9b9b368f27a164566ee3c3"
     end
   end
   license "MIT"
