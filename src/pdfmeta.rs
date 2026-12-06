@@ -183,11 +183,14 @@ pub fn write_pdf_metadata(pdf: &Path, eml: &ParsedEmail, source: EmlSource<'_>) 
     // Write beside the original, then swap, so a failure never leaves a truncated PDF.
     let tmp = pdf.with_extension("pdf.tmp");
     crate::fsutil::reject_symlink(&tmp)?;
-    doc.save(&tmp)?;
     if let Err(err) = (|| -> Result<()> {
-        // lopdf creates the temp file with the process umask (0644). The temp
-        // file holds the message, and rename keeps this mode.
-        crate::fsutil::set_owner_only(&tmp)?;
+        // The temp file holds the message, so it is private before the first
+        // byte goes in. `Document::save` would create it with the process
+        // umask (0644) and leave it readable by others until a later chmod.
+        let mut out = std::io::BufWriter::new(crate::fsutil::create_private_file(&tmp)?);
+        doc.save_to(&mut out)?;
+        std::io::Write::flush(&mut out)?;
+        drop(out);
         replace_pdf(&tmp, pdf)?;
         crate::fsutil::set_owner_only(pdf)?;
         Ok(())

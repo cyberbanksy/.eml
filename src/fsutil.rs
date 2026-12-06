@@ -32,6 +32,30 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Create or empty a file that only the current user can read, and return it
+/// open for writing. On Unix the mode is 0600 before anything is written, also
+/// when the file was already there with a wider mode, and a symlink at `path`
+/// is not followed.
+pub fn create_private_file(path: &Path) -> Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `mode` only applies to a new file. One left by an earlier run keeps
+        // its old mode until this, and one owned by somebody else fails here.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
 /// Refuse to write through a symlink, so a planted link cannot redirect output.
 pub fn reject_symlink(path: &Path) -> Result<()> {
     if let Ok(meta) = std::fs::symlink_metadata(path)
@@ -251,6 +275,34 @@ mod tests {
             std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn private_file_is_owner_only_before_anything_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        let fresh = dir.path().join("fresh.tmp");
+        let file = create_private_file(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o600);
+        drop(file);
+
+        // Left behind by an earlier run with a wider mode: narrowed and emptied.
+        let stale = dir.path().join("stale.tmp");
+        std::fs::write(&stale, b"old contents").unwrap();
+        std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let file = create_private_file(&stale).unwrap();
+        assert_eq!(mode(&stale), 0o600);
+        assert_eq!(std::fs::metadata(&stale).unwrap().len(), 0);
+        drop(file);
+
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"keep").unwrap();
+        let link = dir.path().join("link.tmp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(create_private_file(&link).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
     }
 
     #[test]
