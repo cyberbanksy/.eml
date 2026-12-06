@@ -525,6 +525,7 @@ fn fetch_image(url: &str, cfg: &FetchCfg) -> Result<Vec<u8>, Fail> {
         if Instant::now() >= cfg.deadline {
             return Err(Fail::Leave);
         }
+        current = request_safe(&current).ok_or(Fail::Strip)?;
         let https = if current.starts_with("https://") {
             true
         } else if current.starts_with("http://") {
@@ -552,6 +553,22 @@ fn fetch_image(url: &str, cfg: &FetchCfg) -> Result<Vec<u8>, Fail> {
         return Ok(response.body);
     }
     Err(Fail::Leave)
+}
+
+/// The URL as it may go on a request line, or `None` if it cannot.
+///
+/// Tabs and line breaks are dropped and a space becomes `%20`, as a browser
+/// does. Any other control character is refused, so a URL from the message or
+/// from a redirect cannot add a header or a second request.
+fn request_safe(url: &str) -> Option<String> {
+    let url: String = url
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+        .collect();
+    if url.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(url.replace(' ', "%20"))
 }
 
 struct HttpResponse {
@@ -717,9 +734,13 @@ fn decode_chunks(data: &[u8]) -> Result<Vec<u8>, Fail> {
         if size == 0 {
             return Ok(out);
         }
+        // Checked before any arithmetic: a size near usize::MAX would wrap.
+        if size > MAX_INLINE_IMAGE_BYTES - out.len() {
+            return Err(Fail::Leave);
+        }
         let start = line_end + 2;
         let end = start + size;
-        if end + 2 > data.len() || out.len() + size > MAX_INLINE_IMAGE_BYTES {
+        if end + 2 > data.len() {
             return Err(Fail::Leave);
         }
         out.extend_from_slice(&data[start..end]);
@@ -837,10 +858,14 @@ fn ip_is_blocked(ip: IpAddr, allow_loopback: bool) -> bool {
             if allow_loopback && v.is_loopback() {
                 return false;
             }
+            if let Some(v4) = embedded_v4(v) {
+                return ipv4_blocked(v4, false);
+            }
             v.is_loopback()
                 || v.is_unspecified()
                 || v.is_multicast()
                 || is_v6_link_local(v)
+                || is_v6_site_local(v)
                 || is_v6_unique_local(v)
         }
     }
@@ -850,16 +875,46 @@ fn ipv4_blocked(v: Ipv4Addr, allow_loopback: bool) -> bool {
     if allow_loopback && v.is_loopback() {
         return false;
     }
+    let [a, b, c, _] = v.octets();
     v.is_private()
         || v.is_loopback()
         || v.is_link_local()
-        || v.is_unspecified()
-        || v.is_broadcast()
         || v.is_multicast()
+        // 0.0.0.0/8, "this network"
+        || a == 0
+        // 100.64.0.0/10, carrier-grade NAT and overlay networks
+        || (a == 100 && (b & 0xc0) == 64)
+        // 192.0.0.0/24, protocol assignments
+        || (a == 192 && b == 0 && c == 0)
+        // 198.18.0.0/15, benchmarking
+        || (a == 198 && (b & 0xfe) == 18)
+        // 240.0.0.0/4, reserved, and the broadcast address
+        || a >= 240
+}
+
+/// The IPv4 address an IPv6 address stands for, when a gateway would forward
+/// it there: NAT64 (`64:ff9b::/96`), 6to4 (`2002::/16`), and the old
+/// IPv4-compatible form (`::a.b.c.d`).
+fn embedded_v4(v: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = v.segments();
+    let (hi, lo) = if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4] {
+        (s[6], s[7])
+    } else if s[0] == 0x2002 {
+        (s[1], s[2])
+    } else if s[..6] == [0; 6] {
+        (s[6], s[7])
+    } else {
+        return None;
+    };
+    Some(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)))
 }
 
 fn is_v6_link_local(v: Ipv6Addr) -> bool {
     (v.segments()[0] & 0xffc0) == 0xfe80
+}
+
+fn is_v6_site_local(v: Ipv6Addr) -> bool {
+    (v.segments()[0] & 0xffc0) == 0xfec0
 }
 
 fn is_v6_unique_local(v: Ipv6Addr) -> bool {
@@ -956,6 +1011,77 @@ mod tests {
         assert!(!dim_is_tiny("3"));
         assert!(!dim_is_tiny("153"));
         assert!(!dim_is_tiny("100%"));
+    }
+
+    #[test]
+    fn a_url_cannot_add_to_the_request() {
+        assert_eq!(
+            request_safe("http://h.example/a.png\r\nX-Injected: 1").as_deref(),
+            Some("http://h.example/a.pngX-Injected:%201")
+        );
+        assert_eq!(
+            request_safe("http://h.example/a b.png").as_deref(),
+            Some("http://h.example/a%20b.png")
+        );
+        assert_eq!(request_safe("http://h.example/a\u{0}.png"), None);
+        assert_eq!(request_safe("http://h.example/a\u{7f}.png"), None);
+    }
+
+    #[test]
+    fn a_line_break_in_a_url_reaches_the_server_as_one_request() {
+        let server = Server::start(vec![("/banner.png", png(8, 8), None)]);
+        let url = format!(
+            "{}/banner.png?a=1\r\nX-Injected: 1\r\n\r\nGET /second",
+            server.base
+        );
+        assert!(fetch_image(&url, &cfg_loopback()).is_ok());
+        let hits = server.hits.lock().unwrap().clone();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(!hits[0].contains(' '), "{hits:?}");
+    }
+
+    #[test]
+    fn reserved_and_embedded_private_addresses_are_blocked() {
+        for ip in [
+            "0.1.2.3",
+            "100.64.0.1",
+            "100.127.255.254",
+            "192.0.0.8",
+            "198.18.0.1",
+            "198.19.255.254",
+            "240.0.0.1",
+            "255.255.255.255",
+            "64:ff9b::a00:1",
+            "2002:c0a8:101::1",
+            "::10.0.0.1",
+            "::1",
+            "fec0::1",
+        ] {
+            assert!(ip_is_blocked(ip.parse().unwrap(), false), "{ip}");
+        }
+        for ip in [
+            "8.8.8.8",
+            "100.63.255.255",
+            "100.128.0.1",
+            "198.17.255.255",
+            "198.20.0.1",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+            "2606:4700::1111",
+        ] {
+            assert!(!ip_is_blocked(ip.parse().unwrap(), false), "{ip}");
+        }
+        assert!(!ip_is_blocked("::1".parse().unwrap(), true));
+    }
+
+    #[test]
+    fn an_oversized_chunk_is_an_error_not_a_crash() {
+        let wrapped = b"1\r\na\r\nffffffffffffffff\r\nzzzz";
+        assert!(decode_chunks(wrapped).is_err());
+        assert_eq!(
+            decode_chunks(b"3\r\nabc\r\n0\r\n\r\n").ok(),
+            Some(b"abc".to_vec())
+        );
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
