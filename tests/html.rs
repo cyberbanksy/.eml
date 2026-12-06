@@ -90,6 +90,31 @@ fn cid_exact_match() {
     assert!(!h.to_lowercase().contains("cid:"));
 }
 
+/// A `<link>` cannot load anything under the page policy, and its prefetch
+/// hints are outside that policy, so none reaches the page.
+#[test]
+fn strips_link_tags_and_turns_dns_prefetch_off() {
+    let e = ParsedEmail {
+        html_body: concat!(
+            r#"<link rel="dns-prefetch" href="//id123.tracker.example">"#,
+            r#"<LINK REL=preconnect HREF=https://id123.tracker.example>"#,
+            r#"<link rel="stylesheet" href="https://cdn.example/site.css">"#,
+            r#"<p>kept <a href="https://example.com/">a link</a></p>"#
+        )
+        .into(),
+        ..Default::default()
+    };
+    let h = build_html(&e, false);
+    assert!(!h.contains("tracker.example"), "{h}");
+    assert!(!h.contains("site.css"), "{h}");
+    assert!(h.contains("kept"), "{h}");
+    assert!(h.contains("https://example.com/"), "{h}");
+    assert!(
+        h.contains(r#"<meta http-equiv="x-dns-prefetch-control" content="off">"#),
+        "{h}"
+    );
+}
+
 #[test]
 fn strips_meta_refresh_and_base() {
     let h = html(&ParsedEmail {

@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
 ### Security
 
 - A tampered PDF could make `doteml verify --extract DIR` write the embedded file outside `DIR` (`/tmp/x.eml` or `../x.eml`, because `Path::join` with an absolute path replaces the directory). The destination is now `DIR` plus the embedded file's base name, and it has to stay inside `DIR`.
+- `<link>` tags are removed from the message before render. A stylesheet link could not load anyway, but `rel="dns-prefetch"` and `rel="preconnect"` hints are outside the page policy, so a browser might look up or connect to a host the sender chose. The page also asks the browser not to prefetch DNS for links, and Chrome is started with DNS prefetch off. Whether a lookup actually left the machine before this change was not measured.
 - Converted mail was written mode 0644, so other accounts on a shared machine could read it. Output files are mode 0600 on Unix.
 - `--extract-attachments` uses that same inside-directory check. A name from the email cannot leave the destination. The container turns off Chromium's process sandbox (`DOTEML_CHROME_NO_SANDBOX=1`) because Docker's default seccomp profile blocks the user namespaces that sandbox needs. Page scripts stay off, and remote images follow the same rules as on the host.
 
