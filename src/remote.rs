@@ -536,7 +536,7 @@ fn fetch_image(url: &str, cfg: &FetchCfg) -> Result<Vec<u8>, Fail> {
         let (host, port) = host_port(&current).ok_or(Fail::Strip)?;
         let addr = public_addr(&host, port, cfg)?;
         let path = path_and_query(&current);
-        let response = http_get(addr, https, &host, port, &path)?;
+        let response = http_get(addr, https, &host, port, &path, cfg.deadline)?;
         if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
             let Some(loc) = response.header("location") else {
                 return Err(Fail::Leave);
@@ -586,17 +586,51 @@ impl HttpResponse {
     }
 }
 
+/// Keeps one download inside the fetch deadline. A socket timeout alone only
+/// bounds each read, so a server that sends one byte every few seconds could
+/// hold a conversion for hours. Before every read and write the timeout is cut
+/// to what is left of the deadline, and nothing is read once it has passed.
+struct Clock {
+    /// A second handle on the connection; socket timeouts are shared with it.
+    socket: std::net::TcpStream,
+    deadline: Instant,
+}
+
+impl Clock {
+    /// The longest one read or write may block.
+    const STEP: Duration = Duration::from_secs(8);
+
+    fn arm(&self) -> Result<(), Fail> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Fail::Leave);
+        }
+        let step = Some(left.min(Self::STEP));
+        self.socket
+            .set_read_timeout(step)
+            .and_then(|()| self.socket.set_write_timeout(step))
+            .map_err(|_| Fail::Leave)
+    }
+}
+
 fn http_get(
     addr: std::net::SocketAddr,
     https: bool,
     host: &str,
     port: u16,
     path_query: &str,
+    deadline: Instant,
 ) -> Result<HttpResponse, Fail> {
-    let mut tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(Fail::Leave);
+    }
+    let mut tcp = std::net::TcpStream::connect_timeout(&addr, left.min(Duration::from_secs(5)))
         .map_err(|_| Fail::Leave)?;
-    let _ = tcp.set_read_timeout(Some(Duration::from_secs(8)));
-    let _ = tcp.set_write_timeout(Some(Duration::from_secs(8)));
+    let clock = Clock {
+        socket: tcp.try_clone().map_err(|_| Fail::Leave)?,
+        deadline,
+    };
     let host_header = if (https && port == 443) || (!https && port == 80) {
         host.to_string()
     } else {
@@ -608,9 +642,9 @@ fn http_get(
         let mut conn =
             rustls::ClientConnection::new(tls_config().clone(), name).map_err(|_| Fail::Leave)?;
         let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
-        read_http(&mut tls, &host_header, path_query)
+        read_http(&mut tls, &clock, &host_header, path_query)
     } else {
-        read_http(&mut tcp, &host_header, path_query)
+        read_http(&mut tcp, &clock, &host_header, path_query)
     }
 }
 
@@ -629,12 +663,14 @@ fn tls_config() -> &'static std::sync::Arc<rustls::ClientConfig> {
 
 fn read_http(
     stream: &mut (impl std::io::Read + std::io::Write),
+    clock: &Clock,
     host_header: &str,
     path_query: &str,
 ) -> Result<HttpResponse, Fail> {
     let req = format!(
         "GET {path_query} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: doteml\r\nAccept: */*\r\nConnection: close\r\n\r\n"
     );
+    clock.arm()?;
     stream.write_all(req.as_bytes()).map_err(|_| Fail::Leave)?;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 8192];
@@ -642,7 +678,7 @@ fn read_http(
         if buf.len() > 64 * 1024 {
             return Err(Fail::Leave);
         }
-        let n = read_some(stream, &mut tmp)?;
+        let n = read_some(stream, clock, &mut tmp)?;
         if n == 0 {
             return Err(Fail::Leave);
         }
@@ -671,9 +707,28 @@ fn read_http(
             body: Vec::new(),
         });
     }
+    let chunked = headers.iter().any(|(n, v)| {
+        n.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
+    });
+    let length = headers
+        .iter()
+        .find_map(|(n, v)| {
+            n.eq_ignore_ascii_case("content-length")
+                .then(|| v.parse::<usize>().ok())
+                .flatten()
+        })
+        .filter(|_| !chunked);
+    if length.is_some_and(|len| len > MAX_INLINE_IMAGE_BYTES) {
+        return Err(Fail::Leave);
+    }
     let mut body = buf[header_at + 4..].to_vec();
     while body.len() <= MAX_INLINE_IMAGE_BYTES {
-        let n = read_some(stream, &mut tmp)?;
+        // The declared length is the end of the body. Waiting for the server to
+        // close as well stalls on one that keeps the connection open.
+        if length.is_some_and(|len| body.len() >= len) {
+            break;
+        }
+        let n = read_some(stream, clock, &mut tmp)?;
         if n == 0 {
             break;
         }
@@ -682,16 +737,9 @@ fn read_http(
     if body.len() > MAX_INLINE_IMAGE_BYTES {
         return Err(Fail::Leave);
     }
-    let chunked = headers.iter().any(|(n, v)| {
-        n.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
-    });
     if chunked {
         body = decode_chunks(&body)?;
-    } else if let Some(len) = headers.iter().find_map(|(n, v)| {
-        n.eq_ignore_ascii_case("content-length")
-            .then(|| v.parse::<usize>().ok())
-            .flatten()
-    }) {
+    } else if let Some(len) = length {
         if body.len() < len {
             return Err(Fail::Leave);
         }
@@ -707,15 +755,20 @@ fn read_http(
     })
 }
 
-fn read_some(stream: &mut impl std::io::Read, tmp: &mut [u8]) -> Result<usize, Fail> {
+fn read_some(
+    stream: &mut impl std::io::Read,
+    clock: &Clock,
+    tmp: &mut [u8],
+) -> Result<usize, Fail> {
+    clock.arm()?;
     match stream.read(tmp) {
         Ok(n) => Ok(n),
-        Err(e)
-            if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.kind() == std::io::ErrorKind::TimedOut =>
-        {
-            Err(Fail::Leave)
-        }
+        // Many servers close the socket without the TLS goodbye (close_notify),
+        // which rustls reports as an unexpected end. It is the end of the
+        // response: the caller still checks the body against its declared
+        // length, or its last chunk, before using it.
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(0),
+        // A timeout and any other read error end the fetch.
         Err(_) => Err(Fail::Leave),
     }
 }
@@ -967,6 +1020,33 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// An SVG document: XML text whose first element is `<svg`, after an optional
+/// byte-order mark, XML declaration, comments, or doctype.
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(2048)];
+    let head = head.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(head);
+    let text = String::from_utf8_lossy(head);
+    let mut rest = text.trim_start();
+    loop {
+        let skipped = if let Some(after) = rest.strip_prefix("<?") {
+            after.split_once("?>")
+        } else if let Some(after) = rest.strip_prefix("<!--") {
+            after.split_once("-->")
+        } else if let Some(after) = rest.strip_prefix("<!") {
+            after.split_once('>')
+        } else {
+            break;
+        };
+        match skipped {
+            Some((_, after)) => rest = after.trim_start(),
+            None => return false,
+        }
+    }
+    rest.get(..4)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("<svg"))
+        && rest[4..].starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+}
+
 fn sniff_mime(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
@@ -976,6 +1056,11 @@ fn sniff_mime(bytes: &[u8]) -> &'static str {
         "image/jpeg"
     } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
         "image/webp"
+    } else if looks_like_svg(bytes) {
+        // Without its own type a browser does not draw an SVG from a data: URL.
+        // In an <img> or a CSS background it is drawn as a still picture: its
+        // scripts do not run and it cannot load anything.
+        "image/svg+xml"
     } else {
         "application/octet-stream"
     }
@@ -984,6 +1069,33 @@ fn sniff_mime(bytes: &[u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_keeps_its_type() {
+        for svg in [
+            &b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>"[..],
+            b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!-- logo -->\n<!DOCTYPE svg PUBLIC \"x\" \"y\">\n<SVG width=\"1\">",
+            b"  <svg>",
+        ] {
+            assert_eq!(sniff_mime(svg), "image/svg+xml", "{}", String::from_utf8_lossy(svg));
+        }
+        for other in [
+            &b"<html><body><svg></svg></body></html>"[..],
+            b"<?xml version=\"1.0\"?><rss></rss>",
+            b"<svgfoo>",
+            b"<?xml never closed",
+            b"plain text",
+            b"",
+        ] {
+            assert_eq!(
+                sniff_mime(other),
+                "application/octet-stream",
+                "{}",
+                String::from_utf8_lossy(other)
+            );
+        }
+        assert_eq!(sniff_mime(&png(4, 4)), "image/png");
+    }
 
     #[test]
     fn endpoint_match_is_exact() {
@@ -1011,6 +1123,81 @@ mod tests {
         assert!(!dim_is_tiny("3"));
         assert!(!dim_is_tiny("153"));
         assert!(!dim_is_tiny("100%"));
+    }
+
+    /// One byte every 300 ms would keep a plain read timeout happy forever.
+    #[test]
+    fn a_slow_download_stops_at_the_deadline() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = socket.read(&mut request);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(300));
+                if socket.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        let cfg = FetchCfg {
+            allow_loopback: true,
+            overrides: Vec::new(),
+            deadline: Instant::now() + Duration::from_secs(1),
+        };
+        let started = Instant::now();
+        let result = fetch_image(&format!("http://127.0.0.1:{port}/slow.png"), &cfg);
+        assert!(result.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "took {:?} with a 1 s deadline",
+            started.elapsed()
+        );
+    }
+
+    /// A server that sends the whole body and then keeps the connection open.
+    #[test]
+    fn a_download_ends_at_its_declared_length() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = socket.read(&mut request);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+            std::thread::sleep(Duration::from_secs(6));
+        });
+        let started = Instant::now();
+        let body = fetch_image(
+            &format!("http://127.0.0.1:{port}/kept.png"),
+            &cfg_loopback(),
+        );
+        assert_eq!(body.ok().as_deref(), Some(&b"hello"[..]));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "waited {:?} for a close that was not needed",
+            started.elapsed()
+        );
+    }
+
+    /// A body shorter than its declared length is not used.
+    #[test]
+    fn a_truncated_download_is_refused() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = socket.read(&mut request);
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello");
+        });
+        let body = fetch_image(&format!("http://127.0.0.1:{port}/cut.png"), &cfg_loopback());
+        assert!(body.is_err());
     }
 
     #[test]
