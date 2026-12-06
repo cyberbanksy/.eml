@@ -119,6 +119,14 @@ fn safe_mime(content_type: &str) -> &str {
     }
 }
 
+/// Content-IDs the body points at with a `cid:` URL, lowercased.
+pub(crate) fn referenced_cids(body: &str) -> std::collections::HashSet<String> {
+    CID_RE
+        .captures_iter(body)
+        .map(|caps| caps[2].to_lowercase())
+        .collect()
+}
+
 pub fn inline_cids(body: &str, eml: &ParsedEmail) -> String {
     let images: std::collections::HashMap<String, _> = eml
         .inline_images()
