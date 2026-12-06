@@ -1020,6 +1020,33 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// An SVG document: XML text whose first element is `<svg`, after an optional
+/// byte-order mark, XML declaration, comments, or doctype.
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(2048)];
+    let head = head.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(head);
+    let text = String::from_utf8_lossy(head);
+    let mut rest = text.trim_start();
+    loop {
+        let skipped = if let Some(after) = rest.strip_prefix("<?") {
+            after.split_once("?>")
+        } else if let Some(after) = rest.strip_prefix("<!--") {
+            after.split_once("-->")
+        } else if let Some(after) = rest.strip_prefix("<!") {
+            after.split_once('>')
+        } else {
+            break;
+        };
+        match skipped {
+            Some((_, after)) => rest = after.trim_start(),
+            None => return false,
+        }
+    }
+    rest.get(..4)
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("<svg"))
+        && rest[4..].starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+}
+
 fn sniff_mime(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
@@ -1029,6 +1056,11 @@ fn sniff_mime(bytes: &[u8]) -> &'static str {
         "image/jpeg"
     } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
         "image/webp"
+    } else if looks_like_svg(bytes) {
+        // Without its own type a browser does not draw an SVG from a data: URL.
+        // In an <img> or a CSS background it is drawn as a still picture: its
+        // scripts do not run and it cannot load anything.
+        "image/svg+xml"
     } else {
         "application/octet-stream"
     }
@@ -1037,6 +1069,33 @@ fn sniff_mime(bytes: &[u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_keeps_its_type() {
+        for svg in [
+            &b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>"[..],
+            b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!-- logo -->\n<!DOCTYPE svg PUBLIC \"x\" \"y\">\n<SVG width=\"1\">",
+            b"  <svg>",
+        ] {
+            assert_eq!(sniff_mime(svg), "image/svg+xml", "{}", String::from_utf8_lossy(svg));
+        }
+        for other in [
+            &b"<html><body><svg></svg></body></html>"[..],
+            b"<?xml version=\"1.0\"?><rss></rss>",
+            b"<svgfoo>",
+            b"<?xml never closed",
+            b"plain text",
+            b"",
+        ] {
+            assert_eq!(
+                sniff_mime(other),
+                "application/octet-stream",
+                "{}",
+                String::from_utf8_lossy(other)
+            );
+        }
+        assert_eq!(sniff_mime(&png(4, 4)), "image/png");
+    }
 
     #[test]
     fn endpoint_match_is_exact() {

@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
 
 - An HTML or plain-text part that carries a filename (`Content-Type: ...; name="message.html"`, or `Content-Disposition: inline; filename=...`) is rendered as the message body again. It is listed as an attachment only when the disposition is explicitly `attachment`.
 - An image attachment that has a Content-ID but is not shown in the body is listed under Attachments and written by `--extract-attachments`. It used to be treated as an inline picture and left out of both. Gmail puts a Content-ID on every attachment, so photos attached from Gmail were affected. An image the body does show through a `cid:` URL is still inline and not listed.
+- A remote SVG image (a logo, most often) is drawn. It was placed in the page without its type, and a browser does not draw an untyped SVG.
 - GB2312, GBK, GB18030, Shift_JIS, Big5 and ISO-2022-JP message bodies are decoded. mail-parser is built with its `full_encoding` feature, which is what decodes those charsets.
 - A `.msg` whose RTF body nests thousands of groups no longer takes minutes to read. Each character used to cost as much as the nesting depth.
 - A whitespace-only HTML part in `multipart/alternative` no longer hides a useful text/plain part. The plain part is shown.
