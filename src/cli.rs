@@ -384,10 +384,9 @@ fn run_jobs(
 ) -> ExitCode {
     let mut renderer = None;
     if base.format != Format::Html && !jobs.is_empty() {
-        // Per email, convert() opens the network only for an image the fetch
-        // could not get. Start closed; WebKit's rules are fixed at startup, so
-        // a batch on WebKit keeps them open when any remote image is allowed.
-        match Renderer::new(base.render_options(base.remote != RemoteMode::None)) {
+        // Remote images are fetched and inlined by convert(); the browser
+        // itself stays offline for every email.
+        match Renderer::new(base.render_options()) {
             Ok(r) => renderer = Some(r),
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -397,6 +396,7 @@ fn run_jobs(
     }
     let mut ok = 0usize;
     let mut left_out = 0usize;
+    let mut failed_images = 0usize;
     // Output path -> the input it was written from, so one run never replaces
     // its own output and reports both as converted.
     let mut written: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
@@ -425,6 +425,7 @@ fn run_jobs(
         match convert(&job.input, job.output.as_deref(), &opts, renderer.as_mut()) {
             Ok(done) => {
                 ok += 1;
+                failed_images += done.failed_images;
                 written.insert(done.path.clone(), job.input.clone());
                 println!("{} -> {}", job.input.display(), done.path.display());
                 for attachment in &done.attachments {
@@ -450,6 +451,11 @@ fn run_jobs(
         eprintln!(
             "Note: {which} images on the web, which were left out because of --no-remote-images."
         );
+    }
+    if failed_images == 1 {
+        eprintln!("Note: 1 web image could not be loaded and was left out.");
+    } else if failed_images > 1 {
+        eprintln!("Note: {failed_images} web images could not be loaded and were left out.");
     }
     if summarize {
         if jobs.is_empty() && failed == 0 {

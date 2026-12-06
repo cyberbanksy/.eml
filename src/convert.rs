@@ -42,8 +42,8 @@ impl Format {
 pub struct ConvertOptions {
     pub format: Format,
     pub quality: u8,
-    /// Which remote images to fetch. The browser only loads an image when a fetch
-    /// fails, and never when this is [`RemoteMode::None`].
+    /// Which remote images doteml fetches and inlines. The browser itself never
+    /// loads a remote URL, whatever the mode.
     pub remote: RemoteMode,
     pub backend: BackendChoice,
     /// Paper for PDF output. PNG, JPG, and HTML ignore it.
@@ -66,9 +66,10 @@ impl Default for ConvertOptions {
 }
 
 impl ConvertOptions {
-    pub(crate) fn render_options(&self, browser_remote: bool) -> RenderOptions {
+    pub(crate) fn render_options(&self) -> RenderOptions {
         RenderOptions {
-            allow_remote: browser_remote,
+            // Remote images are inlined before render; the browser stays offline.
+            allow_remote: false,
             backend: self.backend,
             page: self.page,
             ..Default::default()
@@ -84,6 +85,8 @@ pub struct Converted {
     pub attachments: Vec<PathBuf>,
     /// Tracking pixels removed before render.
     pub blocked_pixels: usize,
+    /// Remote images left out because fetching them failed or timed out.
+    pub failed_images: usize,
 }
 
 /// Whether the email at `input` refers to remote images or styles, which a
@@ -150,16 +153,21 @@ pub fn convert(
     };
     let fragment = html::body_fragment(&eml);
     let prepared = remote::prepare(&fragment, opts.remote);
-    // The browser loads a remote URL only when a fetch failed and the URL was
-    // left in the page. Inlined pictures do not need it, and a tracking pixel
-    // or a private address has already been removed.
-    let browser_remote = prepared.browser_remote;
-    let html = html::assemble(&eml, &prepared.fragment, browser_remote, prepared.blocked);
+    // The page policy stays closed to the web. Fetched pictures are inlined, and
+    // one that could not be fetched is left out: opening the policy for it would
+    // also load every URL the fetcher never checked (trackers, private addresses).
+    let html = html::assemble(
+        &eml,
+        &prepared.fragment,
+        false,
+        prepared.blocked,
+        prepared.failed,
+    );
 
     let fmt = match opts.format {
         Format::Html => {
             write_output(&output, html.as_bytes())?;
-            return finish(output, &eml, opts, prepared.blocked);
+            return finish(output, &eml, opts, &prepared);
         }
         Format::Pdf => RenderFormat::Pdf,
         Format::Png => RenderFormat::Png,
@@ -167,11 +175,10 @@ pub fn convert(
     };
     match renderer {
         Some(r) => {
-            r.set_allow_remote(browser_remote);
             r.render(&html, &output, fmt, opts.quality)?;
         }
         None => {
-            let mut r = Renderer::new(opts.render_options(browser_remote))?;
+            let mut r = Renderer::new(opts.render_options())?;
             r.render(&html, &output, fmt, opts.quality)?;
         }
     }
@@ -189,14 +196,14 @@ pub fn convert(
             },
         )?;
     }
-    finish(output, &eml, opts, prepared.blocked)
+    finish(output, &eml, opts, &prepared)
 }
 
 fn finish(
     path: PathBuf,
     eml: &crate::parser::ParsedEmail,
     opts: &ConvertOptions,
-    blocked_pixels: usize,
+    prepared: &remote::Prepared,
 ) -> Result<Converted> {
     let attachments = match &opts.extract_dir {
         Some(dir) => extract_attachments(eml, dir)?,
@@ -205,6 +212,7 @@ fn finish(
     Ok(Converted {
         path,
         attachments,
-        blocked_pixels,
+        blocked_pixels: prepared.blocked,
+        failed_images: prepared.failed,
     })
 }

@@ -62,7 +62,6 @@ pub struct BackendInfo {
 
 pub(crate) trait Backend {
     fn info(&self) -> BackendInfo;
-    fn set_allow_remote(&mut self, allow: bool);
     fn render(&mut self, html: &str, output: &Path, fmt: RenderFormat, quality: u8) -> Result<()>;
 }
 
@@ -106,10 +105,6 @@ impl Renderer {
         quality: u8,
     ) -> Result<()> {
         self.backend.render(html, output, fmt, quality)
-    }
-
-    pub(crate) fn set_allow_remote(&mut self, allow: bool) {
-        self.backend.set_allow_remote(allow);
     }
 }
 

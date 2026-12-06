@@ -299,13 +299,6 @@ fn cli_notes_web_images_left_out() {
         .assert()
         .success()
         .stderr(contains("--no-remote-images"));
-    doteml()
-        .args(["-f", "html", "-o"])
-        .arg(&out)
-        .arg(&p)
-        .assert()
-        .success()
-        .stderr(contains("Note:").not());
     // The old opt-in flag is still accepted, and the last of the two flags wins.
     doteml()
         .args(["-f", "html", "--no-remote-images", "--remote-images", "-o"])
@@ -313,7 +306,32 @@ fn cli_notes_web_images_left_out() {
         .arg(&p)
         .assert()
         .success()
-        .stderr(contains("Note:").not());
+        .stderr(contains("--no-remote-images").not());
+}
+
+/// An image that cannot be fetched is left out and reported. The page is not
+/// opened to the web for it, which would also load every URL nobody checked.
+#[test]
+fn cli_failed_image_fetch_keeps_the_page_offline() {
+    // `.invalid` never resolves (RFC 2606), so this fetch fails with or without a network.
+    let (d, p) = security_eml(concat!(
+        r#"<img src="https://images.invalid/logo.png" width="80">"#,
+        r#"<p style="background:url(http://192.168.1.1/cgi?reboot=1)">hi</p>"#,
+        r#"<link rel="stylesheet" href="https://images.invalid/site.css">"#
+    ));
+    let out = d.path().join("o.html");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("1 web image could not be loaded"));
+    let html = std::fs::read_to_string(&out).unwrap();
+    assert!(html.contains("img-src data:;"), "{html}");
+    assert!(!html.contains("http: https:"), "{html}");
+    assert!(!html.contains("images.invalid/logo.png"), "{html}");
+    assert!(html.contains("1 web image could not be loaded"), "{html}");
 }
 
 #[test]
