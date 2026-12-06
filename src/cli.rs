@@ -363,7 +363,7 @@ fn convert_dirs(
         .zip(outputs)
         .map(|(input, output)| {
             let rel = output.strip_prefix(out_root).unwrap_or(output.as_path());
-            let sub = safe_rel(&rel.with_extension(""));
+            let sub = nest_name(&rel.with_extension(""));
             Job {
                 input,
                 extract_dir: concrete_extract(spec, &output, nest.then_some(sub.as_path())),
@@ -643,9 +643,21 @@ fn shared_dir_nests(flag: Option<&PathBuf>, outputs: &[PathBuf]) -> Option<Vec<P
     }
     let stems: Vec<PathBuf> = outputs
         .iter()
-        .map(|o| PathBuf::from(o.file_stem().unwrap_or_default()))
+        .map(|o| nest_name(Path::new(o.file_stem().unwrap_or_default())))
         .collect();
     Some(disambiguate(stems))
+}
+
+/// The folder one email gets inside a shared attachment directory. Only plain
+/// path components are kept. An input called `...eml` has the stem `..`, which
+/// would name the directory's parent; that and an empty name become `message`.
+fn nest_name(stem: &Path) -> PathBuf {
+    let safe = safe_rel(stem);
+    if safe.as_os_str().is_empty() {
+        PathBuf::from("message")
+    } else {
+        safe
+    }
 }
 
 /// Rename outputs that two inputs would share. `a.eml` and `a.msg` both map to
