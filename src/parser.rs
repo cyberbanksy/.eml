@@ -51,10 +51,7 @@ impl ParsedEmail {
             return self.html_body.clone();
         }
         if !self.text_body.is_empty() {
-            return format!(
-                "<pre style='white-space:pre-wrap;font-family:monospace'>{}</pre>",
-                escape(&self.text_body)
-            );
+            return text_as_html(&self.text_body);
         }
         "<p><em>No content</em></p>".to_string()
     }
@@ -75,6 +72,47 @@ impl ParsedEmail {
             .filter(|a| !inline.values().any(|i| std::ptr::eq(*i, *a)))
             .collect()
     }
+}
+
+/// Plain text as it is drawn on the page.
+fn text_as_html(text: &str) -> String {
+    format!(
+        "<pre style='white-space:pre-wrap;font-family:monospace'>{}</pre>",
+        escape(text)
+    )
+}
+
+/// One piece of the message body, in message order. The parts of a
+/// `multipart/alternative` are one piece with two renderings; any other body
+/// part is a piece of its own.
+#[derive(Default)]
+struct BodyPiece {
+    /// The enclosing `multipart/alternative`, if any.
+    alternative: Option<usize>,
+    plain: Option<String>,
+    html: Option<String>,
+}
+
+/// Join the pieces into the two bodies. A piece with no HTML rendering is shown
+/// as its plain text when any other piece has HTML, so nothing is dropped.
+fn join_body(pieces: Vec<BodyPiece>, parsed: &mut ParsedEmail) {
+    let any_html = pieces.iter().any(|p| p.html.is_some());
+    let mut html = Vec::new();
+    let mut plain = Vec::new();
+    for piece in pieces {
+        if any_html {
+            match (&piece.html, &piece.plain) {
+                (Some(h), _) => html.push(h.clone()),
+                (None, Some(t)) => html.push(text_as_html(t)),
+                (None, None) => {}
+            }
+        }
+        if let Some(t) = piece.plain {
+            plain.push(t);
+        }
+    }
+    parsed.html_body = html.join("\n");
+    parsed.text_body = plain.join("\n");
 }
 
 pub fn parse_eml(path: &Path) -> Result<ParsedEmail> {
@@ -106,26 +144,61 @@ pub fn parse_eml_bytes(raw: &[u8]) -> ParsedEmail {
     };
 
     let mut leaves = Vec::new();
-    walk(&msg, 0, &mut leaves);
-    for id in leaves {
-        classify(&msg.parts[id], &mut parsed);
+    walk(&msg, 0, None, 0, &mut leaves);
+    let mut pieces = Vec::new();
+    for (id, alternative) in leaves {
+        classify(&msg.parts[id], alternative, &mut pieces, &mut parsed);
     }
+    join_body(pieces, &mut parsed);
     parsed
 }
 
-/// Collect leaf part ids without descending into attached messages.
-fn walk(msg: &Message<'_>, id: usize, out: &mut Vec<usize>) {
+/// Nesting deeper than this is not walked. Real mail nests a handful of levels.
+const MAX_DEPTH: usize = 64;
+
+/// Collect leaf part ids without descending into attached messages. Each leaf
+/// carries the id of the nearest enclosing `multipart/alternative`, if any.
+fn walk(
+    msg: &Message<'_>,
+    id: usize,
+    alternative: Option<usize>,
+    depth: usize,
+    out: &mut Vec<(usize, Option<usize>)>,
+) {
     let Some(part) = msg.parts.get(id) else {
         return;
     };
     match &part.body {
         PartType::Multipart(children) => {
+            if depth >= MAX_DEPTH {
+                return;
+            }
+            let alternative = if content_type(part) == "multipart/alternative" {
+                Some(id)
+            } else {
+                alternative
+            };
             for child in children {
-                walk(msg, *child as usize, out);
+                walk(msg, *child as usize, alternative, depth + 1, out);
             }
         }
-        _ => out.push(id),
+        _ => out.push((id, alternative)),
     }
+}
+
+/// The piece this body part belongs to: the open piece of its
+/// `multipart/alternative`, or a new one.
+fn piece_for(pieces: &mut Vec<BodyPiece>, alternative: Option<usize>) -> &mut BodyPiece {
+    let found =
+        alternative.and_then(|group| pieces.iter().rposition(|p| p.alternative == Some(group)));
+    let index = found.unwrap_or_else(|| {
+        pieces.push(BodyPiece {
+            alternative,
+            ..Default::default()
+        });
+        pieces.len() - 1
+    });
+    &mut pieces[index]
 }
 
 fn content_type(part: &MessagePart<'_>) -> String {
@@ -138,7 +211,12 @@ fn is_message_body_type(ct: &str) -> bool {
     ct == "text/html" || ct == "text/plain"
 }
 
-fn classify(part: &MessagePart<'_>, parsed: &mut ParsedEmail) {
+fn classify(
+    part: &MessagePart<'_>,
+    alternative: Option<usize>,
+    pieces: &mut Vec<BodyPiece>,
+    parsed: &mut ParsedEmail,
+) {
     let ct = content_type(part);
     let filename = part.attachment_name().map(str::to_string);
     let disposition = part
@@ -158,13 +236,24 @@ fn classify(part: &MessagePart<'_>, parsed: &mut ParsedEmail) {
             // Not a body and not an attachment, so a text/plain alternative can be shown.
             return;
         }
-        if parsed.html_body.is_empty() {
-            parsed.html_body = text;
+        // A second HTML rendering inside one multipart/alternative is a
+        // duplicate of the first, and stays an attachment. HTML parts outside
+        // it (text, attachment, more text) are all body, in order.
+        let piece = piece_for(pieces, alternative);
+        if piece.html.is_none() {
+            piece.html = Some(text);
             return;
         }
-    } else if !is_attachment && !is_message && ct == "text/plain" && parsed.text_body.is_empty() {
-        parsed.text_body = text_of(part);
-        return;
+    } else if !is_attachment && !is_message && ct == "text/plain" {
+        let text = text_of(part);
+        if text.trim().is_empty() {
+            return;
+        }
+        let piece = piece_for(pieces, alternative);
+        if piece.plain.is_none() {
+            piece.plain = Some(text);
+            return;
+        }
     }
 
     let default_name = if is_message || ct.starts_with("message/") {
