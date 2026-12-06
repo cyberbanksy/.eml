@@ -13,7 +13,7 @@ installers = ["shell", "powershell", "homebrew", "msi"]
 tap = "cyberbanksy/.eml"
 # Publish jobs to run in CI
 publish-jobs = ["homebrew"]
-# release.yml is hand-adjusted for a same-repo tap (checkout ref + token); see CONTRIBUTING.md
+# release.yml is hand-adjusted for a same-repo tap (checkout ref + token); see RELEASING.md
 allow-dirty = ["ci"]
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
