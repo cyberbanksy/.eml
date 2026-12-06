@@ -78,3 +78,31 @@ fn handoff_then_port_connects() {
     .unwrap();
     assert_eq!(got.0, 9333);
 }
+
+/// The real browser on this machine is driven over the private pipe, not a
+/// loopback port that other accounts could connect to. The port stays only as
+/// the fallback for a browser older than 117 on Windows.
+#[cfg(any(unix, windows))]
+#[test]
+fn installed_browser_is_driven_over_a_private_pipe() {
+    let Ok(exe) = doteml::browser::find_browser() else {
+        eprintln!("no Chrome-family browser found; skipping");
+        return;
+    };
+    let mut browser =
+        doteml::cdp::Browser::launch(&exe, std::time::Duration::from_secs(60)).unwrap();
+    let version = browser
+        .send("Browser.getVersion", serde_json::json!({}), None)
+        .unwrap();
+    let product = version["product"].as_str().unwrap_or_default().to_string();
+    let transport = browser.transport_name();
+    browser.close();
+    eprintln!("{product} at {} over a {transport}", exe.display());
+    // A Windows prompt started with "Run as administrator" uses the port by
+    // design, so there the pipe is only required on CI, which is not elevated
+    // that way.
+    let expect_pipe = cfg!(unix) || std::env::var_os("CI").is_some();
+    if expect_pipe && doteml::browser::parse_major(&product).is_some_and(|major| major >= 117) {
+        assert_eq!(transport, "pipe", "{product}");
+    }
+}

@@ -132,6 +132,7 @@ impl Backend for GeckoBackend {
             name: "firefox",
             executable: self.executable.clone(),
             product: self.product.clone(),
+            control: "port on 127.0.0.1 (one session, held by doteml)",
         }
     }
 

@@ -1,8 +1,16 @@
 //! Minimal Chrome DevTools Protocol client.
 //!
-//! On Unix, Chrome is driven over a private pipe (`--remote-debugging-pipe`), so no
-//! local TCP port is ever open while an email renders. Windows uses the DevTools
-//! WebSocket on 127.0.0.1, because pipe mode relies on inherited Unix descriptors.
+//! Chrome is driven over a private pipe (`--remote-debugging-pipe`), so no local
+//! TCP port is open while an email renders. On Unix the pipe is descriptors 3
+//! and 4. On Windows it is two inherited handles named with
+//! `--remote-debugging-io-pipes`, which Chrome and Edge accept from version 117.
+//!
+//! Two cases on Windows cannot use the pipe and use the DevTools WebSocket on
+//! 127.0.0.1 instead, with a warning on stderr: a browser older than 117, which
+//! closes the pipe at once, and a doteml holding the elevated half of an
+//! administrator token, where Chrome relaunches itself without it and the new
+//! process inherits nothing. That port has no authentication: any account on the
+//! machine can connect to it for as long as the browser runs.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -18,7 +26,7 @@ use crate::error::{Error, Result};
 /// Event handler for one session. Returns notifications to send back (method, params).
 pub type Handler = Box<dyn FnMut(&Value) -> Vec<(String, Value)>>;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::ws::MAX_MESSAGE_BYTES;
 
 pub struct Browser {
@@ -87,7 +95,7 @@ pub fn still_starting(exited: Option<bool>, handoff: &mut Option<Instant>) -> bo
 // --- transports ---
 
 enum Transport {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Pipe(pipe::Pipe),
     #[cfg(not(unix))]
     Ws(crate::ws::Ws),
@@ -96,7 +104,7 @@ enum Transport {
 impl Transport {
     fn send(&mut self, text: &str) -> Result<()> {
         match self {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Transport::Pipe(p) => p.send(text),
             #[cfg(not(unix))]
             Transport::Ws(w) => w.send(text),
@@ -106,7 +114,7 @@ impl Transport {
     /// Next message, or `None` if nothing arrived within `timeout`.
     fn recv(&mut self, timeout: Duration) -> Result<Option<String>> {
         match self {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Transport::Pipe(p) => p.recv(timeout),
             #[cfg(not(unix))]
             Transport::Ws(w) => w.recv(timeout),
@@ -115,7 +123,7 @@ impl Transport {
 
     fn close(self) {
         match self {
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Transport::Pipe(p) => p.close(),
             #[cfg(not(unix))]
             Transport::Ws(w) => w.close(),
@@ -255,6 +263,191 @@ mod pipe {
     }
 }
 
+#[cfg(windows)]
+mod pipe {
+    use std::ffi::c_void;
+    use std::io::{PipeReader, PipeWriter, Read, Write};
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Command;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+    use std::time::Duration;
+
+    use super::{MAX_MESSAGE_BYTES, cdp_err, closed};
+    use crate::error::Result;
+
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    const TOKEN_QUERY: u32 = 0x0008;
+    /// `TokenElevationType` in `TOKEN_INFORMATION_CLASS`.
+    const TOKEN_ELEVATION_TYPE: u32 = 18;
+    /// `TokenElevationTypeFull`: the elevated half of a split administrator token.
+    const TOKEN_ELEVATION_TYPE_FULL: u32 = 2;
+    /// Chunks the read thread may hold before it waits for the main thread.
+    const QUEUED_CHUNKS: usize = 64;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
+    /// Whether this process was started with "Run as administrator" while UAC is
+    /// on. Chrome then relaunches itself without the extra rights, and the new
+    /// process inherits no handles, so the pipe cannot reach it.
+    pub fn elevated() -> bool {
+        let mut token = std::ptr::null_mut();
+        let mut kind: u32 = 0;
+        let mut returned: u32 = 0;
+        // SAFETY: every pointer is to a live local of the right size, the
+        // pseudo-handle from GetCurrentProcess needs no closing, and the token
+        // handle is closed before returning.
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let ok = GetTokenInformation(
+                token,
+                TOKEN_ELEVATION_TYPE,
+                (&raw mut kind).cast(),
+                size_of::<u32>() as u32,
+                &mut returned,
+            );
+            CloseHandle(token);
+            ok != 0 && kind == TOKEN_ELEVATION_TYPE_FULL
+        }
+    }
+
+    /// Chrome reads JSON messages from one inherited handle and writes them to
+    /// another, each `\0`-terminated, exactly as on fds 3 and 4 elsewhere.
+    pub struct Pipe {
+        /// Chunks from a thread that blocks on the pipe: an anonymous pipe has no
+        /// read timeout of its own.
+        incoming: Receiver<Vec<u8>>,
+        writer: Option<PipeWriter>,
+        buf: Vec<u8>,
+        /// The browser's ends, held open (and inheritable) until spawn.
+        child_ends: Option<(PipeReader, PipeWriter)>,
+    }
+
+    /// Mark `handle` to be inherited by the next child process and return its
+    /// value. An inherited handle has the same value in the child.
+    fn inheritable(handle: &impl AsRawHandle) -> std::io::Result<usize> {
+        let raw = handle.as_raw_handle();
+        // SAFETY: `raw` is a live handle owned by `handle` for the whole call.
+        let ok = unsafe { SetHandleInformation(raw, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(raw as usize)
+    }
+
+    /// Set up `cmd` to talk over two anonymous pipes and return the parent's ends.
+    /// Only the browser's two ends are inheritable; ours never reach it.
+    pub fn attach(cmd: &mut Command) -> std::io::Result<Pipe> {
+        let (chrome_reads, we_write) = std::io::pipe()?;
+        let (mut we_read, chrome_writes) = std::io::pipe()?;
+        let input = inheritable(&chrome_reads)?;
+        let output = inheritable(&chrome_writes)?;
+        cmd.arg("--remote-debugging-pipe")
+            .arg(format!("--remote-debugging-io-pipes={input},{output}"));
+        // Bounded: a browser that writes faster than doteml reads waits in its
+        // own write, not in doteml's memory.
+        let (tx, incoming) = std::sync::mpsc::sync_channel(QUEUED_CHUNKS);
+        std::thread::spawn(move || {
+            let mut chunk = vec![0u8; 65536];
+            // Ends when every write end is closed (the browser exited) or when
+            // nobody is listening any more.
+            while let Ok(n) = we_read.read(&mut chunk) {
+                if n == 0 || tx.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Pipe {
+            incoming,
+            writer: Some(we_write),
+            buf: Vec::new(),
+            child_ends: Some((chrome_reads, chrome_writes)),
+        })
+    }
+
+    impl Pipe {
+        /// Drop the browser's ends after spawn, so the read thread sees the end
+        /// of the pipe when the browser exits.
+        pub fn release_child_ends(&mut self) {
+            self.child_ends.take();
+        }
+
+        pub fn send(&mut self, text: &str) -> Result<()> {
+            let w = self.writer.as_mut().ok_or_else(closed)?;
+            w.write_all(text.as_bytes())
+                .and_then(|()| w.write_all(b"\0"))
+                .map_err(|_| closed())
+        }
+
+        pub fn recv(&mut self, timeout: Duration) -> Result<Option<String>> {
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                if let Some(pos) = self.buf.iter().position(|&b| b == 0) {
+                    let msg: Vec<u8> = self.buf.drain(..=pos).collect();
+                    return Ok(Some(
+                        String::from_utf8_lossy(&msg[..msg.len() - 1]).into_owned(),
+                    ));
+                }
+                if self.buf.len() > MAX_MESSAGE_BYTES {
+                    return Err(cdp_err("DevTools message too large"));
+                }
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Ok(None);
+                }
+                match self.incoming.recv_timeout(left) {
+                    Ok(chunk) => self.buf.extend_from_slice(&chunk),
+                    Err(RecvTimeoutError::Timeout) => return Ok(None),
+                    Err(RecvTimeoutError::Disconnected) => return Err(closed()),
+                }
+            }
+        }
+
+        pub fn close(mut self) {
+            self.writer.take(); // the end of its input tells Chrome to shut down
+        }
+    }
+}
+
+/// Stage tracing for diagnosing a browser start (`DOTEML_DEBUG=1`).
+#[cfg(windows)]
+fn trace(stage: &str) {
+    if std::env::var_os("DOTEML_DEBUG").is_some() {
+        eprintln!("[chrome] {stage}");
+    }
+}
+
+/// Said once per run, every time the port is used: it is the weaker channel.
+#[cfg(windows)]
+fn warn_port_in_use() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        eprintln!(
+            "Warning: the browser is being driven over a port on 127.0.0.1, which other \
+             accounts on this PC can reach while doteml runs. The private pipe needs Chrome \
+             or Edge 117 or newer, and a prompt that was not started with \"Run as administrator\"."
+        );
+    });
+}
+
 /// `DOTEML_CHROME_NO_SANDBOX=1` (also `true` or `yes`). Anything else, including
 /// unset, leaves the sandbox on. The container image sets it; a normal install does not.
 fn chrome_no_sandbox_requested() -> bool {
@@ -265,7 +458,46 @@ fn chrome_no_sandbox_requested() -> bool {
 }
 
 impl Browser {
+    /// Start the browser and connect to it over a private pipe.
+    ///
+    /// On Windows two cases use a loopback port instead, with a warning: an
+    /// elevated doteml (Chrome would relaunch itself and lose the pipe, so the
+    /// pipe is not tried), and a browser that closes the pipe, as one older than
+    /// 117 does. A browser that is merely slow is an error, not a reason to use
+    /// the port.
     pub fn launch(executable: &Path, timeout: Duration) -> Result<Browser> {
+        #[cfg(windows)]
+        {
+            if pipe::elevated() {
+                trace("elevated: the browser would relaunch itself and lose the pipe");
+            } else {
+                match Self::start(executable, timeout, true) {
+                    Ok(browser) => return Ok(browser),
+                    Err(Error::Cdp(msg)) if msg.starts_with("Timed out") => {
+                        return Err(Error::Cdp(msg));
+                    }
+                    Err(e) => trace(&format!("the browser closed the private pipe ({e})")),
+                }
+            }
+            warn_port_in_use();
+            Self::start(executable, timeout, false)
+        }
+        #[cfg(not(windows))]
+        Self::start(executable, timeout, cfg!(unix))
+    }
+
+    /// `"pipe"` or `"port"`: how this browser is being driven.
+    pub fn transport_name(&self) -> &'static str {
+        match self.transport {
+            #[cfg(any(unix, windows))]
+            Some(Transport::Pipe(_)) => "pipe",
+            #[cfg(not(unix))]
+            Some(Transport::Ws(_)) => "port",
+            None => "closed",
+        }
+    }
+
+    fn start(executable: &Path, timeout: Duration, use_pipe: bool) -> Result<Browser> {
         let profile = crate::fsutil::private_tempdir("doteml-")?.keep();
         // A file, not a pipe: Chrome logs a lot and would block once a pipe buffer fills.
         let log = tempfile::tempfile()?;
@@ -302,19 +534,24 @@ impl Browser {
         if chrome_no_sandbox_requested() {
             cmd.arg("--disable-dev-shm-usage");
         }
-        #[cfg(not(unix))]
-        cmd.arg("--remote-debugging-port=0");
-        #[cfg(unix)]
-        let pipe_transport = pipe::attach(&mut cmd)?;
+        #[cfg(any(unix, windows))]
+        let mut pipe_transport = if use_pipe {
+            Some(pipe::attach(&mut cmd)?)
+        } else {
+            None
+        };
+        if !use_pipe {
+            cmd.arg("--remote-debugging-port=0");
+        }
         cmd.arg("about:blank")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(log.try_clone()?));
         let child = cmd.spawn()?;
-        #[cfg(unix)]
-        let mut pipe_transport = pipe_transport;
-        #[cfg(unix)]
-        pipe_transport.release_child_ends();
+        #[cfg(any(unix, windows))]
+        if let Some(pipe) = pipe_transport.as_mut() {
+            pipe.release_child_ends();
+        }
 
         let mut browser = Browser {
             child,
@@ -326,9 +563,9 @@ impl Browser {
             timeout,
             closed: false,
         };
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
-            browser.transport = Some(Transport::Pipe(pipe_transport));
+            browser.transport = pipe_transport.map(Transport::Pipe);
         }
         match browser.connect() {
             Ok(()) => Ok(browser),
@@ -367,6 +604,11 @@ impl Browser {
 
     #[cfg(not(unix))]
     fn connect(&mut self) -> Result<()> {
+        if self.transport.is_some() {
+            // The pipe proves itself with one answer. A browser that cannot use
+            // it closes its end or exits, and the caller starts again on a port.
+            return self.send("Browser.getVersion", json!({}), None).map(|_| ());
+        }
         let marker = self.profile.join("DevToolsActivePort");
         let child = &mut self.child;
         let log = &mut self.log;

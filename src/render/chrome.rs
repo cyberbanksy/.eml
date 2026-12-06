@@ -57,6 +57,10 @@ impl Backend for ChromeBackend {
             name: "chrome",
             executable: self.executable.clone(),
             product: self.product.clone(),
+            control: match self.browser.transport_name() {
+                "pipe" => "private pipe",
+                _ => "port on 127.0.0.1 (other accounts on this machine can reach it)",
+            },
         }
     }
 
