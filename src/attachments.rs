@@ -5,8 +5,9 @@
 //! device names are prefixed so they cannot address a device. Files are created
 //! with `O_EXCL` (and `O_NOFOLLOW` on Unix) as mode 0600, so an existing file or
 //! a planted symlink is left untouched. Two attachments in one email that
-//! sanitize to the same name get `-2`, `-3`, …; a file already in the directory
-//! is an error, the same policy as `verify --extract`.
+//! sanitize to the same name get `-2`, `-3`, …. A file already in the directory
+//! is an error, the same policy as `verify --extract`, unless it already holds
+//! exactly the attachment's bytes, so converting the same email again works.
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -124,6 +125,13 @@ fn stays_inside(dir: &Path, file: &Path) -> Result<()> {
     ))))
 }
 
+/// True when `path` is a regular file (not a symlink) that already holds `data`.
+fn already_written(path: &Path, data: &[u8]) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.file_type().is_file() && meta.len() == data.len() as u64)
+        && std::fs::read(path).is_ok_and(|existing| existing == data)
+}
+
 /// Write [`ParsedEmail::listed_attachments`] into `dir`, creating it as mode 0700
 /// when it does not already exist. Inline `cid:` images are not written: they
 /// are part of the rendered page. Returns the files written, in header order.
@@ -139,7 +147,11 @@ pub(crate) fn extract_attachments(eml: &ParsedEmail, dir: &Path) -> Result<Vec<P
         let name = dedupe(&sanitize_attachment_name(&attachment.filename), &used)?;
         used.insert(name.clone());
         let path = joined(dir, &name)?;
-        write_exclusive(&path, &attachment.data)?;
+        // A second run over the same email finds its own files. Nothing is
+        // replaced: a file with different bytes is still an error.
+        if !already_written(&path, &attachment.data) {
+            write_exclusive(&path, &attachment.data)?;
+        }
         stays_inside(dir, &path)?;
         written.push(path);
     }
@@ -273,6 +285,30 @@ mod tests {
         let err = extract_attachments(&eml, dir.path()).unwrap_err();
         assert!(err.to_string().contains("refusing to overwrite"), "{err}");
         assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn a_second_run_over_the_same_email_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let eml = email(vec![
+            attachment("report.pdf", "application/pdf", b"same", None),
+            attachment("notes.txt", "text/plain", b"text", None),
+        ]);
+        let first = extract_attachments(&eml, dir.path()).unwrap();
+        let second = extract_attachments(&eml, dir.path()).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(std::fs::read(&second[0]).unwrap(), b"same");
+
+        // Same name, different bytes: still refused, and the file is kept.
+        let changed = email(vec![attachment(
+            "report.pdf",
+            "application/pdf",
+            b"other",
+            None,
+        )]);
+        let err = extract_attachments(&changed, dir.path()).unwrap_err();
+        assert!(err.to_string().contains("refusing to overwrite"), "{err}");
+        assert_eq!(std::fs::read(&first[0]).unwrap(), b"same");
     }
 
     #[test]
