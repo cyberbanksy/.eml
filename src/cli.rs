@@ -274,7 +274,7 @@ fn convert_files(
     if c.output.is_some() && files.len() > 1 {
         return usage_error("--output can only be used with a single file");
     }
-    let outputs: Vec<PathBuf> = files
+    let mut outputs: Vec<PathBuf> = files
         .iter()
         .map(|f| {
             c.output
@@ -282,6 +282,7 @@ fn convert_files(
                 .unwrap_or_else(|| f.with_extension(format.extension()))
         })
         .collect();
+    separate_outputs(&files, &mut outputs, format.extension());
     let nest = shared_dir_nests(c.extract_attachments.as_ref(), &outputs);
     let jobs: Vec<Job> = files
         .into_iter()
@@ -316,7 +317,14 @@ fn convert_dirs(
     let mut skipped = 0usize;
     let mut failed = 0usize;
     let prefix = dirs.len() > 1;
-    for dir in &dirs {
+    // Two input directories with the same name (`x/inbox`, `y/inbox`) get
+    // `inbox-1` and `inbox-2`, so one does not overwrite the other.
+    let dir_names = disambiguate(
+        dirs.iter()
+            .map(|dir| PathBuf::from(dir.file_name().unwrap_or_default()))
+            .collect(),
+    );
+    for (dir, dir_name) in dirs.iter().zip(&dir_names) {
         match collect_eml(dir, c.recursive) {
             Ok(found) => {
                 skipped += found.skipped_symlinks;
@@ -327,7 +335,7 @@ fn convert_dirs(
                 for eml in found.files {
                     let rel = eml.strip_prefix(dir).unwrap_or(eml.as_path());
                     let mut rel_out = if prefix {
-                        PathBuf::from(dir.file_name().unwrap_or_default()).join(rel)
+                        dir_name.join(rel)
                     } else {
                         rel.to_path_buf()
                     };
@@ -336,7 +344,7 @@ fn convert_dirs(
                         rel_out.push("message.eml");
                     }
                     let output = out_root.join(&rel_out).with_extension(format.extension());
-                    pending.push((eml, output, rel_out));
+                    pending.push((eml, output));
                 }
             }
             Err(e) => {
@@ -348,10 +356,14 @@ fn convert_dirs(
     // One email writes straight into DIR. Several share DIR, so each gets a
     // subdirectory named from its path (`sub/a` for `sub/a.eml`).
     let nest = user_extract_dir(spec) && pending.len() > 1;
-    let jobs: Vec<Job> = pending
+    let (inputs, mut outputs): (Vec<PathBuf>, Vec<PathBuf>) = pending.into_iter().unzip();
+    separate_outputs(&inputs, &mut outputs, format.extension());
+    let jobs: Vec<Job> = inputs
         .into_iter()
-        .map(|(input, output, rel_out)| {
-            let sub = safe_rel(&rel_out.with_extension(""));
+        .zip(outputs)
+        .map(|(input, output)| {
+            let rel = output.strip_prefix(out_root).unwrap_or(output.as_path());
+            let sub = safe_rel(&rel.with_extension(""));
             Job {
                 input,
                 extract_dir: concrete_extract(spec, &output, nest.then_some(sub.as_path())),
@@ -385,7 +397,22 @@ fn run_jobs(
     }
     let mut ok = 0usize;
     let mut left_out = 0usize;
+    // Output path -> the input it was written from, so one run never replaces
+    // its own output and reports both as converted.
+    let mut written: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
     for job in jobs {
+        if let Some(output) = job.output.as_deref()
+            && let Some(first) = written.get(output)
+        {
+            failed += 1;
+            eprintln!(
+                "Error: {}: refusing to overwrite {}, which this run wrote from {}",
+                job.input.display(),
+                output.display(),
+                first.display()
+            );
+            continue;
+        }
         if let (Some(root), Some(output)) = (make_parents, job.output.as_deref())
             && let Err(e) = ensure_parent_within(root, output)
         {
@@ -398,6 +425,7 @@ fn run_jobs(
         match convert(&job.input, job.output.as_deref(), &opts, renderer.as_mut()) {
             Ok(done) => {
                 ok += 1;
+                written.insert(done.path.clone(), job.input.clone());
                 println!("{} -> {}", job.input.display(), done.path.display());
                 for attachment in &done.attachments {
                     println!("attachment {}", attachment.display());
@@ -612,6 +640,26 @@ fn shared_dir_nests(flag: Option<&PathBuf>, outputs: &[PathBuf]) -> Option<Vec<P
         .map(|o| PathBuf::from(o.file_stem().unwrap_or_default()))
         .collect();
     Some(disambiguate(stems))
+}
+
+/// Rename outputs that two inputs would share. `a.eml` and `a.msg` both map to
+/// `a.pdf`; each then keeps its own extension instead (`a.eml.pdf`, `a.msg.pdf`).
+/// An output only one input maps to is left alone.
+fn separate_outputs(inputs: &[PathBuf], outputs: &mut [PathBuf], extension: &str) {
+    let mut counts: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    for output in outputs.iter() {
+        *counts.entry(output.clone()).or_insert(0) += 1;
+    }
+    for (input, output) in inputs.iter().zip(outputs.iter_mut()) {
+        if counts.get(output).copied().unwrap_or(0) > 1
+            && let Some(name) = input.file_name()
+        {
+            let mut name = name.to_os_string();
+            name.push(".");
+            name.push(extension);
+            *output = output.with_file_name(name);
+        }
+    }
 }
 
 fn disambiguate(keys: Vec<PathBuf>) -> Vec<PathBuf> {

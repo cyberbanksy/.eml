@@ -61,7 +61,7 @@ Files larger than 100 MB are refused. Inline images over 25 MB are omitted. JPG 
 
 `doteml verify` checks this PDF against the email stored in it. It does not prove who sent the message.
 
-A directory of `.eml` and `.msg` files needs `-o OUTPUT_DIR` (`doteml inbox -o out`). Subdirectories are included with `--recursive`. Files that are not `.eml` or `.msg` are skipped. Symlinks are not followed. The output keeps the relative path (`inbox/sub/a.eml` becomes `out/sub/a.pdf`), and an existing output file is replaced, the same as a single-file conversion. When anything fails, doteml prints `converted N, failed M` and exits non-zero. One browser is reused for the whole directory; conversions run one after another.
+A directory of `.eml` and `.msg` files needs `-o OUTPUT_DIR` (`doteml inbox -o out`). Subdirectories are included with `--recursive`. Files that are not `.eml` or `.msg` are skipped. Symlinks are not followed. The output keeps the relative path (`inbox/sub/a.eml` becomes `out/sub/a.pdf`), and an existing output file is replaced, the same as a single-file conversion. Two inputs never share an output: `a.eml` and `a.msg` in one directory become `a.eml.pdf` and `a.msg.pdf`, and two input directories with the same name become `inbox-1` and `inbox-2` under the output directory. When anything fails, doteml prints `converted N, failed M` and exits non-zero. One browser is reused for the whole directory; conversions run one after another.
 
 ---
 

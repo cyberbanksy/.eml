@@ -908,3 +908,78 @@ fn default_pdf_is_letter_and_a4_landscape_changes_it() {
         "msg a4 landscape {w}x{h}, expected {expect_w}x{expect_h}"
     );
 }
+
+/// `a.eml` and `a.msg` both used to write `a.html`; the run said "converted 2"
+/// with one file on disk.
+#[test]
+fn same_stem_inputs_get_separate_outputs() {
+    let d = tempfile::tempdir().unwrap();
+    let inbox = d.path().join("inbox");
+    std::fs::create_dir(&inbox).unwrap();
+    write_min_eml(&inbox.join("a.eml"), "from the eml");
+    write_min_eml(&inbox.join("a.msg"), "not really a msg");
+    write_min_eml(&inbox.join("b.eml"), "alone");
+    let out = d.path().join("out");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&inbox)
+        .assert()
+        .success()
+        .stderr(contains("converted 3, failed 0"));
+    assert!(out.join("a.eml.html").is_file());
+    assert!(out.join("a.msg.html").is_file());
+    assert!(out.join("b.html").is_file());
+    assert!(!out.join("a.html").exists());
+    let eml = std::fs::read_to_string(out.join("a.eml.html")).unwrap();
+    assert!(eml.contains("from the eml"), "{eml}");
+
+    // The same pair named as files, written beside the inputs.
+    doteml()
+        .args(["-f", "html"])
+        .arg(inbox.join("a.eml"))
+        .arg(inbox.join("a.msg"))
+        .assert()
+        .success();
+    assert!(inbox.join("a.eml.html").is_file());
+    assert!(inbox.join("a.msg.html").is_file());
+    assert!(!inbox.join("a.html").exists());
+}
+
+#[test]
+fn same_named_input_directories_do_not_overwrite_each_other() {
+    let d = tempfile::tempdir().unwrap();
+    for (parent, subject) in [("x", "first folder"), ("y", "second folder")] {
+        let dir = d.path().join(parent).join("inbox");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_min_eml(&dir.join("m.eml"), subject);
+    }
+    let out = d.path().join("out");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(d.path().join("x/inbox"))
+        .arg(d.path().join("y/inbox"))
+        .assert()
+        .success()
+        .stderr(contains("converted 2, failed 0"));
+    let first = std::fs::read_to_string(out.join("inbox-1/m.html")).unwrap();
+    let second = std::fs::read_to_string(out.join("inbox-2/m.html")).unwrap();
+    assert!(first.contains("first folder"), "{first}");
+    assert!(second.contains("second folder"), "{second}");
+}
+
+#[test]
+fn the_same_file_twice_is_an_error_not_a_silent_overwrite() {
+    let d = tempfile::tempdir().unwrap();
+    let eml = d.path().join("a.eml");
+    write_min_eml(&eml, "once");
+    doteml()
+        .args(["-f", "html"])
+        .arg(&eml)
+        .arg(&eml)
+        .assert()
+        .failure()
+        .stderr(contains("refusing to overwrite"));
+    assert!(d.path().join("a.eml.html").is_file());
+}
