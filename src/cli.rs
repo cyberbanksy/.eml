@@ -59,6 +59,10 @@ pub struct CommonOpts {
     /// Also convert .eml and .msg files in subdirectories
     #[arg(long)]
     pub recursive: bool,
+    /// Wait for Enter before exiting (the Windows Send To entry uses this so
+    /// its console window stays open)
+    #[arg(long, hide = true)]
+    pub pause: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -187,6 +191,19 @@ fn auto_setup() {
             integrations::ACTION_NAME
         );
     }
+    if cfg!(windows) {
+        match integrations::upgrade_windows_sendto() {
+            Ok(integrations::SendToUpgrade::Replaced) => eprintln!(
+                "doteml: replaced the Send To entry from an older version. The old one could \
+                 run commands hidden in a file name."
+            ),
+            Ok(integrations::SendToUpgrade::Removed) => eprintln!(
+                "doteml: removed the Send To entry from an older version, which could run \
+                 commands hidden in a file name. Run `doteml install` to add it again."
+            ),
+            _ => {}
+        }
+    }
 }
 
 pub fn run(cli: Cli) -> ExitCode {
@@ -228,7 +245,24 @@ enum Inputs {
     Dirs(Vec<PathBuf>),
 }
 
-pub fn run_convert(format: Format, mut c: CommonOpts) -> ExitCode {
+pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
+    let pause = c.pause;
+    let code = convert_inputs(format, c);
+    if pause {
+        wait_for_enter();
+    }
+    code
+}
+
+fn wait_for_enter() {
+    use std::io::Write;
+    eprintln!();
+    eprint!("Press Enter to close this window . . . ");
+    let _ = std::io::stderr().flush();
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+fn convert_inputs(format: Format, mut c: CommonOpts) -> ExitCode {
     // `--extract-attachments message.eml` must convert that file. The flag's
     // optional directory would otherwise consume the only path.
     if c.files.is_empty()
