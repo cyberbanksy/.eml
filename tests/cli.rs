@@ -341,6 +341,40 @@ fn cli_notes_stylesheet_href_but_not_a_link() {
 }
 
 #[test]
+fn verify_extract_never_writes_over_a_file_or_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("mail.pdf");
+    pdf_with_embedded(&pdf, "message.eml", b"embedded-bytes");
+
+    let existing = dir.path().join("kept.eml");
+    std::fs::write(&existing, b"keep").unwrap();
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&existing)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stderr(contains("refusing to overwrite"));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+
+    // A link to a file that does not exist yet: nothing may be created through it.
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("outside.eml");
+        let link = dir.path().join("link.eml");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        doteml()
+            .args(["verify", "--extract"])
+            .arg(&link)
+            .arg(&pdf)
+            .assert()
+            .code(1)
+            .stderr(contains("symlink"));
+        assert!(!outside.exists());
+    }
+}
+
+#[test]
 fn verify_extract_normal_name_stays_in_dir() {
     let dir = tempfile::tempdir().unwrap();
     let pdf = dir.path().join("in.pdf");
