@@ -39,9 +39,6 @@
 - A right-click action for Finder, Windows Explorer, and Linux file managers.
 - Converts one file, many files, or a whole folder.
 
-> [!NOTE]
-> `main` is ahead of the latest release, 0.2.6. Outlook `.msg` input, tracking-pixel blocking, `--page-size`, `--extract-attachments`, folder conversion, and the container image arrive with the next release.
-
 ## Install
 
 **macOS and Linux**
