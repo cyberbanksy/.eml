@@ -98,7 +98,11 @@ fn installed_browser_is_driven_over_a_private_pipe() {
     let transport = browser.transport_name();
     browser.close();
     eprintln!("{product} at {} over a {transport}", exe.display());
-    if doteml::browser::parse_major(&product).is_some_and(|major| major >= 117) {
+    // A Windows prompt started with "Run as administrator" uses the port by
+    // design, so there the pipe is only required on CI, which is not elevated
+    // that way.
+    let expect_pipe = cfg!(unix) || std::env::var_os("CI").is_some();
+    if expect_pipe && doteml::browser::parse_major(&product).is_some_and(|major| major >= 117) {
         assert_eq!(transport, "pipe", "{product}");
     }
 }

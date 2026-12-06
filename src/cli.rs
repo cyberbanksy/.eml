@@ -786,6 +786,7 @@ fn run_doctor(backend: BackendChoice, fix: bool) -> ExitCode {
             let info = r.info();
             println!("Backend:  {}", info.name);
             println!("Engine:   {}", info.executable);
+            println!("Control:  {}", info.control);
             if info.name == "chrome" {
                 println!(
                     "Version:  {} (need {}+)",

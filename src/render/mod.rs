@@ -58,6 +58,8 @@ pub struct BackendInfo {
     pub name: &'static str,
     pub executable: String,
     pub product: String,
+    /// How doteml talks to the engine, as shown by `doteml doctor`.
+    pub control: &'static str,
 }
 
 pub(crate) trait Backend {

@@ -512,6 +512,7 @@ impl Backend for WebKitBackend {
                 "WebKit (macOS {})",
                 NSProcessInfo::processInfo().operatingSystemVersionString()
             ),
+            control: "in process",
         }
     }
 

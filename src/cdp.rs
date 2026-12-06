@@ -5,10 +5,11 @@
 //! and 4. On Windows it is two inherited handles named with
 //! `--remote-debugging-io-pipes`, which Chrome and Edge accept from version 117.
 //!
-//! An older browser on Windows cannot use the pipe, and neither can a browser that
-//! relaunches itself (Chrome started from an elevated shell drops its privileges
-//! that way, and the new process inherits nothing). Those fall back to the DevTools
-//! WebSocket on 127.0.0.1. That port has no authentication: any account on the
+//! Two cases on Windows cannot use the pipe and use the DevTools WebSocket on
+//! 127.0.0.1 instead, with a warning on stderr: a browser older than 117, which
+//! closes the pipe at once, and a doteml holding the elevated half of an
+//! administrator token, where Chrome relaunches itself without it and the new
+//! process inherits nothing. That port has no authentication: any account on the
 //! machine can connect to it for as long as the browser runs.
 
 use std::collections::HashMap;
@@ -264,6 +265,7 @@ mod pipe {
 
 #[cfg(windows)]
 mod pipe {
+    use std::ffi::c_void;
     use std::io::{PipeReader, PipeWriter, Read, Write};
     use std::os::windows::io::AsRawHandle;
     use std::process::Command;
@@ -274,10 +276,57 @@ mod pipe {
     use crate::error::Result;
 
     const HANDLE_FLAG_INHERIT: u32 = 1;
+    const TOKEN_QUERY: u32 = 0x0008;
+    /// `TokenElevationType` in `TOKEN_INFORMATION_CLASS`.
+    const TOKEN_ELEVATION_TYPE: u32 = 18;
+    /// `TokenElevationTypeFull`: the elevated half of a split administrator token.
+    const TOKEN_ELEVATION_TYPE_FULL: u32 = 2;
+    /// Chunks the read thread may hold before it waits for the main thread.
+    const QUEUED_CHUNKS: usize = 64;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(
+            token: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
+    /// Whether this process was started with "Run as administrator" while UAC is
+    /// on. Chrome then relaunches itself without the extra rights, and the new
+    /// process inherits no handles, so the pipe cannot reach it.
+    pub fn elevated() -> bool {
+        let mut token = std::ptr::null_mut();
+        let mut kind: u32 = 0;
+        let mut returned: u32 = 0;
+        // SAFETY: every pointer is to a live local of the right size, the
+        // pseudo-handle from GetCurrentProcess needs no closing, and the token
+        // handle is closed before returning.
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let ok = GetTokenInformation(
+                token,
+                TOKEN_ELEVATION_TYPE,
+                (&raw mut kind).cast(),
+                size_of::<u32>() as u32,
+                &mut returned,
+            );
+            CloseHandle(token);
+            ok != 0 && kind == TOKEN_ELEVATION_TYPE_FULL
+        }
     }
 
     /// Chrome reads JSON messages from one inherited handle and writes them to
@@ -313,7 +362,9 @@ mod pipe {
         let output = inheritable(&chrome_writes)?;
         cmd.arg("--remote-debugging-pipe")
             .arg(format!("--remote-debugging-io-pipes={input},{output}"));
-        let (tx, incoming) = std::sync::mpsc::channel();
+        // Bounded: a browser that writes faster than doteml reads waits in its
+        // own write, not in doteml's memory.
+        let (tx, incoming) = std::sync::mpsc::sync_channel(QUEUED_CHUNKS);
         std::thread::spawn(move || {
             let mut chunk = vec![0u8; 65536];
             // Ends when every write end is closed (the browser exited) or when
@@ -384,6 +435,19 @@ fn trace(stage: &str) {
     }
 }
 
+/// Said once per run, every time the port is used: it is the weaker channel.
+#[cfg(windows)]
+fn warn_port_in_use() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        eprintln!(
+            "Warning: the browser is being driven over a port on 127.0.0.1, which other \
+             accounts on this PC can reach while doteml runs. The private pipe needs Chrome \
+             or Edge 117 or newer, and a prompt that was not started with \"Run as administrator\"."
+        );
+    });
+}
+
 /// `DOTEML_CHROME_NO_SANDBOX=1` (also `true` or `yes`). Anything else, including
 /// unset, leaves the sandbox on. The container image sets it; a normal install does not.
 fn chrome_no_sandbox_requested() -> bool {
@@ -394,21 +458,29 @@ fn chrome_no_sandbox_requested() -> bool {
 }
 
 impl Browser {
-    /// Start the browser and connect to it over a private pipe. Only on Windows,
-    /// and only when the pipe does not answer (a browser older than 117, or one
-    /// that relaunched itself), the browser is started again on a loopback port.
+    /// Start the browser and connect to it over a private pipe.
+    ///
+    /// On Windows two cases use a loopback port instead, with a warning: an
+    /// elevated doteml (Chrome would relaunch itself and lose the pipe, so the
+    /// pipe is not tried), and a browser that closes the pipe, as one older than
+    /// 117 does. A browser that is merely slow is an error, not a reason to use
+    /// the port.
     pub fn launch(executable: &Path, timeout: Duration) -> Result<Browser> {
         #[cfg(windows)]
         {
-            match Self::start(executable, timeout, true) {
-                Ok(browser) => Ok(browser),
-                Err(e) => {
-                    trace(&format!(
-                        "no answer on the private pipe ({e}); starting again on a loopback port"
-                    ));
-                    Self::start(executable, timeout, false)
+            if pipe::elevated() {
+                trace("elevated: the browser would relaunch itself and lose the pipe");
+            } else {
+                match Self::start(executable, timeout, true) {
+                    Ok(browser) => return Ok(browser),
+                    Err(Error::Cdp(msg)) if msg.starts_with("Timed out") => {
+                        return Err(Error::Cdp(msg));
+                    }
+                    Err(e) => trace(&format!("the browser closed the private pipe ({e})")),
                 }
             }
+            warn_port_in_use();
+            Self::start(executable, timeout, false)
         }
         #[cfg(not(windows))]
         Self::start(executable, timeout, cfg!(unix))
