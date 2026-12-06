@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.2.7 - 2026-12-06
+
 ### Added
 
 - `--page-size letter|a4|legal|a3|a5` and `--orientation portrait|landscape` for PDF output. The default is still US Letter portrait. WebKit keeps writing one page as tall as the email and says so when another size is requested. Chrome and Firefox paginate. These apply to `.msg` as well as `.eml`.
