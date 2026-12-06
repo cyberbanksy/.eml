@@ -439,8 +439,11 @@ struct Out {
 }
 
 impl Out {
+    /// A group inherits its parent's state when it is pushed, so the innermost
+    /// entry answers for the whole stack. Scanning the stack here made every
+    /// character cost as much as the nesting depth.
     fn suppressed(&self) -> bool {
-        self.suppress.iter().any(|s| *s)
+        self.suppress.last().copied().unwrap_or(false)
     }
 
     fn in_htmltag(&self) -> bool {
@@ -811,5 +814,28 @@ mod tests {
             Some(RtfBody::Text(text)) => assert!(text.contains("café €"), "{text}"),
             other => panic!("expected text, got {other:?}"),
         }
+    }
+
+    /// 4,000 nested groups around 2 MB of text took 20 seconds when every
+    /// character walked the group stack. This finishes at once.
+    #[test]
+    fn deep_nesting_is_not_slow_and_skipped_groups_stay_skipped() {
+        let mut data = b"{\\rtf1 ".to_vec();
+        for _ in 0..4000 {
+            data.extend_from_slice(b"{\\b ");
+        }
+        data.extend(std::iter::repeat_n(b'a', 2_000_000));
+        let text = scan(&data, false, encoding_rs::WINDOWS_1252);
+        assert_eq!(text.len(), 2_000_000);
+
+        // A skipped destination hides its children, and text after it shows again.
+        let rtf = b"{\\rtf1 shown {\\fonttbl{\\f0 Arial;}{\\b hidden}} again}";
+        let text = scan(rtf, false, encoding_rs::WINDOWS_1252);
+        assert!(text.contains("shown"), "{text}");
+        assert!(text.contains("again"), "{text}");
+        assert!(
+            !text.contains("hidden") && !text.contains("Arial"),
+            "{text}"
+        );
     }
 }

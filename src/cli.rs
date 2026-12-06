@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::convert::{ConvertOptions, Format, convert};
-use crate::fsutil::{create_dir_all_nofollow, reject_symlink, write_output};
+use crate::fsutil::{create_dir_all_nofollow, write_exclusive};
 use crate::page::{Orientation, PageSize, PdfPage};
 use crate::remote::RemoteMode;
 use crate::render::{BackendChoice, RenderOptions, Renderer};
@@ -59,6 +59,10 @@ pub struct CommonOpts {
     /// Also convert .eml and .msg files in subdirectories
     #[arg(long)]
     pub recursive: bool,
+    /// Wait for Enter before exiting (the Windows Send To entry uses this so
+    /// its console window stays open)
+    #[arg(long, hide = true)]
+    pub pause: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -187,6 +191,19 @@ fn auto_setup() {
             integrations::ACTION_NAME
         );
     }
+    if cfg!(windows) {
+        match integrations::upgrade_windows_sendto() {
+            Ok(integrations::SendToUpgrade::Replaced) => eprintln!(
+                "doteml: replaced the Send To entry from an older version. The old one could \
+                 run commands hidden in a file name."
+            ),
+            Ok(integrations::SendToUpgrade::Removed) => eprintln!(
+                "doteml: removed the Send To entry from an older version, which could run \
+                 commands hidden in a file name. Run `doteml install` to add it again."
+            ),
+            _ => {}
+        }
+    }
 }
 
 pub fn run(cli: Cli) -> ExitCode {
@@ -228,7 +245,24 @@ enum Inputs {
     Dirs(Vec<PathBuf>),
 }
 
-pub fn run_convert(format: Format, mut c: CommonOpts) -> ExitCode {
+pub fn run_convert(format: Format, c: CommonOpts) -> ExitCode {
+    let pause = c.pause;
+    let code = convert_inputs(format, c);
+    if pause {
+        wait_for_enter();
+    }
+    code
+}
+
+fn wait_for_enter() {
+    use std::io::Write;
+    eprintln!();
+    eprint!("Press Enter to close this window . . . ");
+    let _ = std::io::stderr().flush();
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+fn convert_inputs(format: Format, mut c: CommonOpts) -> ExitCode {
     // `--extract-attachments message.eml` must convert that file. The flag's
     // optional directory would otherwise consume the only path.
     if c.files.is_empty()
@@ -384,10 +418,9 @@ fn run_jobs(
 ) -> ExitCode {
     let mut renderer = None;
     if base.format != Format::Html && !jobs.is_empty() {
-        // Per email, convert() opens the network only for an image the fetch
-        // could not get. Start closed; WebKit's rules are fixed at startup, so
-        // a batch on WebKit keeps them open when any remote image is allowed.
-        match Renderer::new(base.render_options(base.remote != RemoteMode::None)) {
+        // Remote images are fetched and inlined by convert(); the browser
+        // itself stays offline for every email.
+        match Renderer::new(base.render_options()) {
             Ok(r) => renderer = Some(r),
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -397,6 +430,7 @@ fn run_jobs(
     }
     let mut ok = 0usize;
     let mut left_out = 0usize;
+    let mut failed_images = 0usize;
     // Output path -> the input it was written from, so one run never replaces
     // its own output and reports both as converted.
     let mut written: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
@@ -425,6 +459,7 @@ fn run_jobs(
         match convert(&job.input, job.output.as_deref(), &opts, renderer.as_mut()) {
             Ok(done) => {
                 ok += 1;
+                failed_images += done.failed_images;
                 written.insert(done.path.clone(), job.input.clone());
                 println!("{} -> {}", job.input.display(), done.path.display());
                 for attachment in &done.attachments {
@@ -450,6 +485,11 @@ fn run_jobs(
         eprintln!(
             "Note: {which} images on the web, which were left out because of --no-remote-images."
         );
+    }
+    if failed_images == 1 {
+        eprintln!("Note: 1 web image could not be loaded and was left out.");
+    } else if failed_images > 1 {
+        eprintln!("Note: {failed_images} web images could not be loaded and were left out.");
     }
     if summarize {
         if jobs.is_empty() && failed == 0 {
@@ -812,24 +852,25 @@ fn run_verify(pdfs: &[PathBuf], extract: Option<&Path>, json: bool) -> ExitCode 
                     eprintln!("{}: {e}", pdf.display());
                     code = ExitCode::FAILURE;
                 }
-                Ok(dest) => {
-                    if let Err(e) = reject_symlink(&dest) {
-                        eprintln!("{}: {e}", pdf.display());
-                        code = ExitCode::FAILURE;
-                    } else if dest.exists() {
-                        eprintln!(
-                            "{}: refusing to overwrite {}",
-                            pdf.display(),
-                            dest.display()
-                        );
-                        code = ExitCode::FAILURE;
-                    } else if let Err(e) = write_output(&dest, &report.eml) {
-                        eprintln!("{}: {e}", dest.display());
-                        code = ExitCode::FAILURE;
-                    } else if !json {
-                        println!("extracted {}", dest.display());
+                // One exclusive create (O_EXCL, O_NOFOLLOW on Unix): a file or a
+                // symlink that appears at `dest` after a separate check cannot
+                // be written through.
+                Ok(dest) => match write_exclusive(&dest, &report.eml) {
+                    Ok(()) => {
+                        if !json {
+                            println!("extracted {}", dest.display());
+                        }
                     }
-                }
+                    Err(e) => {
+                        let text = e.to_string();
+                        if text.contains(&dest.display().to_string()) {
+                            eprintln!("{}: {text}", pdf.display());
+                        } else {
+                            eprintln!("{}: {text}", dest.display());
+                        }
+                        code = ExitCode::FAILURE;
+                    }
+                },
             }
         }
         if !report.ok && code == ExitCode::SUCCESS {

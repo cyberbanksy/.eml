@@ -24,6 +24,23 @@ fn cli_convert() {
     assert!(out.exists());
 }
 
+/// The Windows Send To shortcut passes `--pause` so its console window stays
+/// open until the user has read the result.
+#[test]
+fn pause_waits_for_enter_after_converting() {
+    let (d, p) = simple_eml();
+    let out = d.path().join("paused.html");
+    doteml()
+        .args(["--pause", "-f", "html", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .write_stdin("\n")
+        .assert()
+        .success()
+        .stderr(contains("Press Enter"));
+    assert!(out.exists());
+}
+
 #[test]
 fn cli_version() {
     doteml()
@@ -299,13 +316,6 @@ fn cli_notes_web_images_left_out() {
         .assert()
         .success()
         .stderr(contains("--no-remote-images"));
-    doteml()
-        .args(["-f", "html", "-o"])
-        .arg(&out)
-        .arg(&p)
-        .assert()
-        .success()
-        .stderr(contains("Note:").not());
     // The old opt-in flag is still accepted, and the last of the two flags wins.
     doteml()
         .args(["-f", "html", "--no-remote-images", "--remote-images", "-o"])
@@ -313,7 +323,32 @@ fn cli_notes_web_images_left_out() {
         .arg(&p)
         .assert()
         .success()
-        .stderr(contains("Note:").not());
+        .stderr(contains("--no-remote-images").not());
+}
+
+/// An image that cannot be fetched is left out and reported. The page is not
+/// opened to the web for it, which would also load every URL nobody checked.
+#[test]
+fn cli_failed_image_fetch_keeps_the_page_offline() {
+    // `.invalid` never resolves (RFC 2606), so this fetch fails with or without a network.
+    let (d, p) = security_eml(concat!(
+        r#"<img src="https://images.invalid/logo.png" width="80">"#,
+        r#"<p style="background:url(http://192.168.1.1/cgi?reboot=1)">hi</p>"#,
+        r#"<link rel="stylesheet" href="https://images.invalid/site.css">"#
+    ));
+    let out = d.path().join("o.html");
+    doteml()
+        .args(["-f", "html", "-o"])
+        .arg(&out)
+        .arg(&p)
+        .assert()
+        .success()
+        .stderr(contains("1 web image could not be loaded"));
+    let html = std::fs::read_to_string(&out).unwrap();
+    assert!(html.contains("img-src data:;"), "{html}");
+    assert!(!html.contains("http: https:"), "{html}");
+    assert!(!html.contains("images.invalid/logo.png"), "{html}");
+    assert!(html.contains("1 web image could not be loaded"), "{html}");
 }
 
 #[test]
@@ -338,6 +373,40 @@ fn cli_notes_stylesheet_href_but_not_a_link() {
         .assert()
         .success()
         .stderr(contains("Note:").not());
+}
+
+#[test]
+fn verify_extract_never_writes_over_a_file_or_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("mail.pdf");
+    pdf_with_embedded(&pdf, "message.eml", b"embedded-bytes");
+
+    let existing = dir.path().join("kept.eml");
+    std::fs::write(&existing, b"keep").unwrap();
+    doteml()
+        .args(["verify", "--extract"])
+        .arg(&existing)
+        .arg(&pdf)
+        .assert()
+        .code(1)
+        .stderr(contains("refusing to overwrite"));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+
+    // A link to a file that does not exist yet: nothing may be created through it.
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("outside.eml");
+        let link = dir.path().join("link.eml");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        doteml()
+            .args(["verify", "--extract"])
+            .arg(&link)
+            .arg(&pdf)
+            .assert()
+            .code(1)
+            .stderr(contains("symlink"));
+        assert!(!outside.exists());
+    }
 }
 
 #[test]

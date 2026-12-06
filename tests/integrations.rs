@@ -46,31 +46,91 @@ fn macos_quick_action_plists() {
     assert!(!workflow.exists());
 }
 
+/// The old batch file ran file names through cmd.exe. Uninstall and upgrade
+/// must both get rid of it, on any OS that can hold the files.
 #[test]
-fn windows_sendto_forwards_all_args() {
+fn windows_sendto_legacy_batch_file_is_detected_and_removed() {
     let appdata = tempfile::tempdir().unwrap();
-    let bat = install_windows_sendto_at(
-        appdata.path(),
-        Path::new(r"C:\Program Files\doteml\doteml.exe"),
-    )
-    .unwrap();
-    let content = std::fs::read_to_string(&bat).unwrap();
-    assert!(
-        content.contains(r#""C:\Program Files\doteml\doteml.exe" %*"#),
-        "{content}"
-    );
-    assert!(!content.contains("for %%"));
-    assert!(content.contains("\r\n"));
+    let sendto = appdata.path().join("Microsoft/Windows/SendTo");
+    std::fs::create_dir_all(&sendto).unwrap();
+    let bat = sendto.join("Convert EML to PDF.bat");
+    let lnk = sendto.join("Convert EML to PDF.lnk");
+
+    assert!(!windows_sendto_outdated_at(appdata.path()));
+    std::fs::write(&bat, "@echo off\r\n\"doteml.exe\" %*\r\n").unwrap();
+    std::fs::write(&lnk, b"shortcut").unwrap();
+    assert!(windows_sendto_outdated_at(appdata.path()));
+
     uninstall_windows_sendto_at(appdata.path()).unwrap();
+    assert!(!bat.exists() && !lnk.exists());
+    assert_eq!(
+        upgrade_windows_sendto_at(appdata.path(), Path::new("doteml.exe")).unwrap(),
+        SendToUpgrade::NotNeeded
+    );
+}
+
+/// Without PowerShell the shortcut cannot be written. The batch file still goes.
+#[cfg(not(windows))]
+#[test]
+fn windows_sendto_upgrade_removes_the_batch_file_even_if_the_shortcut_fails() {
+    let appdata = tempfile::tempdir().unwrap();
+    let sendto = appdata.path().join("Microsoft/Windows/SendTo");
+    std::fs::create_dir_all(&sendto).unwrap();
+    let bat = sendto.join("Convert EML to PDF.bat");
+    std::fs::write(&bat, "@echo off\r\n\"doteml.exe\" %*\r\n").unwrap();
+    assert_eq!(
+        upgrade_windows_sendto_at(appdata.path(), Path::new("doteml.exe")).unwrap(),
+        SendToUpgrade::Removed
+    );
     assert!(!bat.exists());
 }
 
+/// What a shortcut points at, read back through the same Windows API Explorer uses.
+#[cfg(windows)]
+fn shortcut_field(shortcut: &Path, field: &str) -> String {
+    let script = format!(
+        "(New-Object -ComObject WScript.Shell).CreateShortcut($env:DOTEML_SHORTCUT).{field}"
+    );
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .env("DOTEML_SHORTCUT", shortcut)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[cfg(windows)]
 #[test]
-fn windows_sendto_non_ascii_path_uses_utf8_codepage() {
+fn windows_sendto_is_a_shortcut_to_the_program_not_a_batch_file() {
     let appdata = tempfile::tempdir().unwrap();
-    let bat =
-        install_windows_sendto_at(appdata.path(), Path::new(r"C:\Users\José\doteml.exe")).unwrap();
-    assert!(std::fs::read_to_string(bat).unwrap().contains("chcp 65001"));
+    let exe = std::env::current_exe().unwrap();
+    let sendto = appdata.path().join("Microsoft/Windows/SendTo");
+    std::fs::create_dir_all(&sendto).unwrap();
+    let bat = sendto.join("Convert EML to PDF.bat");
+    std::fs::write(&bat, "@echo off\r\n\"doteml.exe\" %*\r\n").unwrap();
+
+    assert_eq!(
+        upgrade_windows_sendto_at(appdata.path(), &exe).unwrap(),
+        SendToUpgrade::Replaced
+    );
+    assert!(!bat.exists(), "the batch file must be gone");
+    let shortcut = sendto.join("Convert EML to PDF.lnk");
+    assert!(shortcut.is_file());
+    let target = shortcut_field(&shortcut, "TargetPath");
+    assert_eq!(
+        std::fs::canonicalize(&target).unwrap(),
+        std::fs::canonicalize(&exe).unwrap(),
+        "{target}"
+    );
+    assert_eq!(shortcut_field(&shortcut, "Arguments"), SENDTO_ARGS);
+
+    // Installing again over an existing shortcut works.
+    assert_eq!(
+        install_windows_sendto_at(appdata.path(), &exe).unwrap(),
+        shortcut
+    );
+    uninstall_windows_sendto_at(appdata.path()).unwrap();
+    assert!(!shortcut.exists());
 }
 
 #[test]
