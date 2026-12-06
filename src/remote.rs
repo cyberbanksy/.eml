@@ -4,10 +4,13 @@
 //! Blocking is conservative. A real picture is kept. The only images removed
 //! without a fetch are those with an explicit width or height of 0 to 2 px, and
 //! URLs that match an exact open-tracking endpoint. After a fetch, only a
-//! decoded image of 2×2 px or smaller is dropped. A failed or timed-out fetch
-//! leaves the original URL for the browser, unless the mode is
-//! [`RemoteMode::None`]. A private, loopback, or link-local address is never
-//! requested and is not left for the browser either.
+//! decoded image of 2×2 px or smaller is dropped.
+//!
+//! The browser never loads a remote URL. An image whose fetch fails or times out
+//! is left out and counted, because the browser checks neither the tracker list
+//! nor the address, and opening the page to the web for one failed image would
+//! open it for every other URL in the message. A private, loopback, or
+//! link-local address is never requested.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::LazyLock;
@@ -33,9 +36,8 @@ pub enum RemoteMode {
 pub(crate) struct Prepared {
     pub fragment: String,
     pub blocked: usize,
-    /// A fetch failed and the original URL was left in the HTML.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub browser_remote: bool,
+    /// Images left out because the fetch failed or timed out.
+    pub failed: usize,
 }
 
 struct Endpoint {
@@ -61,9 +63,9 @@ impl FetchCfg {
 }
 
 enum Fail {
-    /// Do not leave the URL for the browser (tracker, tiny image, or SSRF).
+    /// Refused: not http(s), or a private, loopback, or link-local address.
     Strip,
-    /// Leave the URL so the browser can load the image.
+    /// The fetch failed or timed out. The image is left out and counted.
     Leave,
 }
 
@@ -76,7 +78,7 @@ fn rewrite(fragment: &str, mode: RemoteMode, cfg: &FetchCfg) -> Prepared {
         return Prepared {
             fragment: fragment.to_string(),
             blocked: 0,
-            browser_remote: false,
+            failed: 0,
         };
     }
     let refs = image_refs(fragment);
@@ -84,7 +86,7 @@ fn rewrite(fragment: &str, mode: RemoteMode, cfg: &FetchCfg) -> Prepared {
         return Prepared {
             fragment: fragment.to_string(),
             blocked: 0,
-            browser_remote: false,
+            failed: 0,
         };
     }
     // A URL used at a real size is kept, even if another tag draws it at 1 px.
@@ -95,13 +97,15 @@ fn rewrite(fragment: &str, mode: RemoteMode, cfg: &FetchCfg) -> Prepared {
         .collect();
     let mut cache: Vec<(String, DecisionOwned)> = Vec::new();
     let mut blocked = 0usize;
-    let mut needs_browser = false;
+    let mut failed = 0usize;
     let mut reps: Vec<(usize, usize, String)> = Vec::new();
     for r in &refs {
         let tiny = r.tiny && !shown_large.contains(r.url.as_str());
+        let mut first_use = false;
         let decision = if let Some((_, found)) = cache.iter().find(|(u, _)| u == &r.url) {
             found.clone_text()
         } else {
+            first_use = true;
             let d = decide(&r.url, tiny, mode, cfg);
             let copy = d.clone_text();
             cache.push((r.url.clone(), copy));
@@ -110,7 +114,10 @@ fn rewrite(fragment: &str, mode: RemoteMode, cfg: &FetchCfg) -> Prepared {
         if decision.blocked {
             blocked += 1;
         }
-        needs_browser |= decision.needs_browser;
+        // One picture named in both `src` and `srcset` is one failure.
+        if decision.failed && first_use {
+            failed += 1;
+        }
         if decision.replacement != r.raw {
             reps.push((r.start, r.end, decision.replacement));
         }
@@ -130,14 +137,14 @@ fn rewrite(fragment: &str, mode: RemoteMode, cfg: &FetchCfg) -> Prepared {
     Prepared {
         fragment: out,
         blocked,
-        browser_remote: needs_browser,
+        failed,
     }
 }
 
 struct DecisionOwned {
     replacement: String,
     blocked: bool,
-    needs_browser: bool,
+    failed: bool,
 }
 
 impl DecisionOwned {
@@ -145,7 +152,7 @@ impl DecisionOwned {
         DecisionOwned {
             replacement: self.replacement.clone(),
             blocked: self.blocked,
-            needs_browser: self.needs_browser,
+            failed: self.failed,
         }
     }
 }
@@ -156,7 +163,7 @@ fn decide(url: &str, tiny: bool, mode: RemoteMode, cfg: &FetchCfg) -> DecisionOw
         return DecisionOwned {
             replacement: "data:,".into(),
             blocked: true,
-            needs_browser: false,
+            failed: false,
         };
     }
     match fetch_image(url, cfg) {
@@ -165,7 +172,7 @@ fn decide(url: &str, tiny: bool, mode: RemoteMode, cfg: &FetchCfg) -> DecisionOw
                 return DecisionOwned {
                     replacement: "data:,".into(),
                     blocked: true,
-                    needs_browser: false,
+                    failed: false,
                 };
             }
             let mime = sniff_mime(&bytes);
@@ -175,18 +182,18 @@ fn decide(url: &str, tiny: bool, mode: RemoteMode, cfg: &FetchCfg) -> DecisionOw
                     base64::engine::general_purpose::STANDARD.encode(&bytes)
                 ),
                 blocked: false,
-                needs_browser: false,
+                failed: false,
             }
         }
         Err(Fail::Strip) => DecisionOwned {
             replacement: "data:,".into(),
             blocked: false,
-            needs_browser: false,
+            failed: false,
         },
         Err(Fail::Leave) => DecisionOwned {
-            replacement: url.to_string(),
+            replacement: "data:,".into(),
             blocked: false,
-            needs_browser: true,
+            failed: true,
         },
     }
 }
@@ -1138,9 +1145,9 @@ mod tests {
             "{}",
             prepared.fragment
         );
-        assert!(
-            !prepared.browser_remote,
-            "a private redirect must not reach the browser"
+        assert_eq!(
+            prepared.failed, 0,
+            "a refused address is not a failed fetch"
         );
     }
 
@@ -1151,7 +1158,7 @@ mod tests {
         let html = format!(r#"<img src="{}/banner.png">"#, server.base);
         let prepared = rewrite(&html, RemoteMode::None, &cfg_loopback());
         assert!(prepared.fragment.contains("/banner.png"));
-        assert!(!prepared.browser_remote);
+        assert_eq!(prepared.failed, 0);
         std::thread::sleep(Duration::from_millis(80));
         assert!(server.hits.lock().unwrap().is_empty());
     }
@@ -1242,14 +1249,39 @@ mod tests {
             prepared.fragment
         );
         assert!(
-            prepared.fragment.contains("mcusercontent.com"),
-            "a CDN image that was not fetched must stay for the browser: {}",
+            !prepared.fragment.contains("mcusercontent.com"),
+            "an image that could not be fetched must not be left for the browser: {}",
             prepared.fragment
         );
+        assert_eq!(prepared.failed, 1);
         assert!(
             !prepared.fragment.contains("pixel-looking"),
             "{}",
             prepared.fragment
         );
+    }
+
+    #[test]
+    fn failed_fetch_is_left_out_and_counted_once() {
+        let server = Server::start(vec![("/ok.png", png(20, 20), None)]);
+        let b = &server.base;
+        // One image that fails, next to URLs this module does not rewrite.
+        let html = format!(
+            r#"<img src="{b}/missing.png" srcset="{b}/missing.png 1x" width="50"><img src="{b}/ok.png" width="20"><p style="background-image:url(https://us1.list-manage.com/track/open.php?u=1)">x</p><span style="background:url(http://192.168.1.1/cgi?reboot=1)">y</span>"#
+        );
+        for mode in [RemoteMode::BlockTrackers, RemoteMode::All] {
+            let prepared = rewrite(&html, mode, &cfg_loopback());
+            assert_eq!(prepared.failed, 1, "{mode:?}");
+            assert!(
+                !prepared.fragment.contains("/missing.png"),
+                "{mode:?}: {}",
+                prepared.fragment
+            );
+            assert!(
+                prepared.fragment.contains("data:image/png;base64,"),
+                "{mode:?}: {}",
+                prepared.fragment
+            );
+        }
     }
 }

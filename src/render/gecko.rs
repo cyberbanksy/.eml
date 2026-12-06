@@ -16,7 +16,8 @@ use crate::fsutil::{private_tempdir, write_output, write_private};
 use crate::html::RESIZE_SCRIPT;
 use crate::page::PDF_MARGIN_CM;
 
-/// Remote request destinations `--allow-remote` permits (Fetch `destination` values).
+/// Remote request destinations [`RenderOptions::allow_remote`] permits (Fetch
+/// `destination` values). doteml's own conversions never set it.
 const REMOTE_DESTINATIONS: [&str; 3] = ["image", "style", "font"];
 /// Firefox's first start on Windows (new profile, software compositor) can take well
 /// over Chrome's 30 seconds.
@@ -82,7 +83,7 @@ fn snap_hint(exe: &Path, err: Error) -> Error {
 }
 
 /// Whether the browser may load `url`. Only the email page itself and inline data
-/// loads; with `--allow-remote`, also remote images, stylesheets and fonts. A request
+/// loads; with `allow_remote`, also remote images, stylesheets and fonts. A request
 /// without a destination is refused.
 pub(crate) fn allowed(url: &str, doc_url: &str, destination: &str, allow_remote: bool) -> bool {
     url == doc_url
@@ -126,10 +127,6 @@ fn number(result: &Value) -> Result<f64> {
 }
 
 impl Backend for GeckoBackend {
-    fn set_allow_remote(&mut self, allow: bool) {
-        self.opts.allow_remote = allow;
-    }
-
     fn info(&self) -> BackendInfo {
         BackendInfo {
             name: "firefox",

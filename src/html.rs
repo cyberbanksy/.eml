@@ -175,10 +175,14 @@ fn nonce() -> String {
 
 /// The trusted header block from the email's metadata.
 pub fn header_block(eml: &ParsedEmail) -> String {
-    header_block_with(eml, 0)
+    header_block_with(eml, 0, 0)
 }
 
-pub(crate) fn header_block_with(eml: &ParsedEmail, blocked_pixels: usize) -> String {
+pub(crate) fn header_block_with(
+    eml: &ParsedEmail,
+    blocked_pixels: usize,
+    failed_images: usize,
+) -> String {
     let attachments = eml
         .listed_attachments()
         .iter()
@@ -196,13 +200,20 @@ pub(crate) fn header_block_with(eml: &ParsedEmail, blocked_pixels: usize) -> Str
         row("Attachments", &attachments),
     ]
     .concat();
-    let note = if blocked_pixels == 0 {
+    let mut note = if blocked_pixels == 0 {
         String::new()
     } else if blocked_pixels == 1 {
         "<p>Blocked 1 tracking pixel</p>".to_string()
     } else {
         format!("<p>Blocked {blocked_pixels} tracking pixels</p>")
     };
+    if failed_images == 1 {
+        note.push_str("<p>1 web image could not be loaded</p>");
+    } else if failed_images > 1 {
+        note.push_str(&format!(
+            "<p>{failed_images} web images could not be loaded</p>"
+        ));
+    }
     format!(
         "<div id=\"doteml-hdr\"><div class=\"eml-hdr\"><div class=\"eml-subj\">{}</div>\
          <table>{rows}</table>{note}</div></div>",
@@ -231,7 +242,7 @@ pub fn has_remote_content(eml: &ParsedEmail) -> bool {
 /// A page with doteml's header block and the message body in an isolated,
 /// script-free frame, so nothing in the message can draw over or restyle the header.
 pub fn build_html(eml: &ParsedEmail, allow_remote: bool) -> String {
-    assemble(eml, &body_fragment(eml), allow_remote, 0)
+    assemble(eml, &body_fragment(eml), allow_remote, 0, 0)
 }
 
 pub(crate) fn assemble(
@@ -239,6 +250,7 @@ pub(crate) fn assemble(
     fragment: &str,
     allow_remote: bool,
     blocked_pixels: usize,
+    failed_images: usize,
 ) -> String {
     let nonce = nonce();
     let subject = display(&eml.subject);
@@ -259,7 +271,7 @@ pub(crate) fn assemble(
         from = display(&eml.from),
         date = display(&eml.date),
         mid = display(&eml.message_id),
-        header = header_block_with(eml, blocked_pixels),
+        header = header_block_with(eml, blocked_pixels, failed_images),
         srcdoc = escape(fragment),
     )
 }

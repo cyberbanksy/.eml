@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format follows
 - A directory of `.eml` and `.msg` files can be converted with `doteml INPUT_DIR -o OUTPUT_DIR` and optional `--recursive`. Failures are reported, the rest continue, and the exit code is non-zero if any failed.
 - A container image, published to `ghcr.io/cyberbanksy/doteml` when a release is tagged, with headless Chromium. It runs as a non-root user.
 - Outlook `.msg` input. `doteml file.msg` uses the same header block, body frame, and PDF, PNG, JPG, and HTML output as `.eml`. The PDF stores the original `.msg`. `doteml verify` checks that file. The README lists the RTF, code page, and embedded-message limits.
-- Tracking pixels are blocked by default. An image is dropped when its width or height is 0 to 2 pixels, when its URL is an exact open-tracking endpoint from the bundled list, or when the downloaded file decodes to 2×2 pixels or smaller. The header says how many were blocked. Other images are fetched and kept. A failed fetch is left for the browser. `--allow-trackers` or `--remote-images` loads the pixels too. `--no-remote-images` still contacts nothing. The right-click action uses the default and does not pass `--remote-images`.
+- Tracking pixels are blocked by default. An image is dropped when its width or height is 0 to 2 pixels, when its URL is an exact open-tracking endpoint from the bundled list, or when the downloaded file decodes to 2×2 pixels or smaller. The header says how many were blocked. Other images are fetched and kept. An image that cannot be fetched is left out, and the header and a note say how many. `--allow-trackers` or `--remote-images` loads the pixels too. `--no-remote-images` still contacts nothing. The right-click action uses the default and does not pass `--remote-images`.
 
 ### Fixed
 
@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
 - A tampered PDF could make `doteml verify --extract DIR` write the embedded file outside `DIR` (`/tmp/x.eml` or `../x.eml`, because `Path::join` with an absolute path replaces the directory). The destination is now `DIR` plus the embedded file's base name, and it has to stay inside `DIR`.
 - Converted mail was written mode 0644, so other accounts on a shared machine could read it. Output files are mode 0600 on Unix.
 - `--extract-attachments` uses that same inside-directory check. A name from the email cannot leave the destination. The container turns off Chromium's process sandbox (`DOTEML_CHROME_NO_SANDBOX=1`) because Docker's default seccomp profile blocks the user namespaces that sandbox needs. Page scripts stay off, and remote images follow the same rules as on the host.
+- A remote image whose fetch failed used to be left in the page for the browser, and the page policy was opened to `http:` and `https:` for it. That also loaded every remote URL doteml had not rewritten (a tracking pixel in a CSS background, a remote stylesheet, an address on the local network), so a sender could switch the protection off by adding one image that returns an error. The browser now never loads a remote URL. An image that cannot be fetched is left out and counted. This code was not in a release.
 
 ## 0.2.6 - 2026-12-03
 
