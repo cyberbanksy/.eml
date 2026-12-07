@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Security
+
+- `serde_json` is raised from 1.0.154 to 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The second one lets crafted JSON overflow the stack. doteml reads JSON only from the browser it starts.
+
 ## 0.2.8 - 2026-12-06
 
 ### Security
