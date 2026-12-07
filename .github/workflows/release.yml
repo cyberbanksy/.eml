@@ -401,7 +401,7 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-  # Hand-added (see CONTRIBUTING.md): start publish-crate.yml for this tag. crates.io
+  # Hand-added (see RELEASING.md): start publish-crate.yml for this tag. crates.io
   # trusted publishing refuses runs started by `workflow_run`, so the publish workflow is
   # dispatched instead; GITHUB_TOKEN may start workflow_dispatch runs.
   publish-crate:
