@@ -1,1 +1,5 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/cyberbanksy/.eml/discussions/categories/q-a
+    about: Ask how to use doteml, or check whether something is a bug, in Discussions.
