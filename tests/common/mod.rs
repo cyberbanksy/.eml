@@ -99,7 +99,7 @@ pub fn security_eml(body: &str) -> (TempDir, PathBuf) {
 fn pdf_number(object: &lopdf::Object) -> f64 {
     match object {
         lopdf::Object::Integer(i) => *i as f64,
-        lopdf::Object::Real(r) => f64::from(*r),
+        lopdf::Object::Real(r) => *r,
         other => panic!("expected a number, got {other:?}"),
     }
 }
