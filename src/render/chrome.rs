@@ -189,7 +189,35 @@ impl Backend for ChromeBackend {
                 started.elapsed().as_millis()
             ));
             // Page scripts are off, but DevTools can still evaluate.
-            unframe(b, s)?;
+            // TEMPORARY macOS print-time experiment; removed before merge.
+            let exp = std::env::var("DOTEML_EXPERIMENT").unwrap_or_default();
+            if exp != "noframe" {
+                unframe(b, s)?;
+            }
+            if exp == "decode" {
+                let t = Instant::now();
+                let r = b.send(
+                    "Runtime.evaluate",
+                    json!({"expression": "(function(){var o=document.getElementById('doteml-msg');\
+var r=o&&o.firstChild&&o.firstChild.shadowRoot;if(!r)return Promise.resolve(-1);\
+return Promise.all(Array.from(r.querySelectorAll('img')).map(function(i){\
+return i.decode().catch(function(){})})).then(function(a){return a.length})})()",
+                           "awaitPromise": true, "returnByValue": true}),
+                    s,
+                )?;
+                trace(&format!(
+                    "decoded {} images in {} ms",
+                    r["result"]["value"],
+                    t.elapsed().as_millis()
+                ));
+            }
+            if exp == "nocontain" {
+                b.send(
+                    "Runtime.evaluate",
+                    json!({"expression": "document.getElementById('doteml-msg').style.contain='none'"}),
+                    s,
+                )?;
+            }
             b.send(
                 "Runtime.evaluate",
                 json!({"expression": RESIZE_SCRIPT, "returnByValue": true}),

@@ -51,6 +51,15 @@ jobs:
         run: perl -e 'alarm 120; exec @ARGV' cargo run --locked -- doctor --backend webkit
         env:
           DOTEML_DEBUG: "1"
+      - if: runner.os == 'macOS'
+        # TEMPORARY macOS print-time experiment; removed before merge.
+        run: |
+          for v in base noframe decode nocontain base; do
+            s=$(date +%s); DOTEML_EXPERIMENT=$v DOTEML_DEBUG=1 target/debug/doteml --backend chrome -o "$RUNNER_TEMP/l.pdf" tests/fixtures/legoland.eml 2>&1 | grep -E "loaded in|decoded|rendered in|rror" | cut -c1-200
+            echo "EXP $v: $(( $(date +%s) - s )) s"
+          done
+          s=$(date +%s); DOTEML_DEBUG=1 target/debug/doteml --backend chrome --no-remote-images -o "$RUNNER_TEMP/l.pdf" tests/fixtures/legoland.eml 2>&1 | grep -E "loaded in|rendered in|rror" | cut -c1-200
+          echo "EXP noimages: $(( $(date +%s) - s )) s"
       - run: cargo test --locked -- --nocapture
         env:
           DOTEML_DEBUG: "1"
