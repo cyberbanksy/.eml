@@ -141,16 +141,24 @@ fn unframe(b: &mut Firefox, context: &str) -> Result<()> {
                    "awaitPromise": false}),
         )
     };
+    let start = Instant::now();
     let state = evaluate(b, UNFRAME_SCRIPT)?;
     if state["result"]["value"].as_str() != Some("ok") {
         trace(&format!("body stays in its frame: {state}"));
         return Ok(());
     }
+    let copied = start.elapsed();
     let deadline = Instant::now() + IMAGE_RELOAD_WAIT;
     loop {
         let pending = number(&evaluate(b, PENDING_SCRIPT)?).unwrap_or(0.0);
         let left = deadline.saturating_duration_since(Instant::now());
         if pending == 0.0 || left.is_zero() {
+            trace(&format!(
+                "body copied out of its frame in {} ms, then {} ms for images and fonts \
+                 ({pending} still loading)",
+                copied.as_millis(),
+                (start.elapsed() - copied).as_millis()
+            ));
             return Ok(());
         }
         b.pump_until(|| false, left.min(Duration::from_millis(50)))?;
@@ -241,6 +249,7 @@ impl Backend for GeckoBackend {
                 json!({"context": context, "viewport": {"width": 800, "height": 600},
                        "devicePixelRatio": 1}),
             )?;
+            let started = Instant::now();
             b.send(
                 "browsingContext.navigate",
                 json!({"context": context, "url": doc_url, "wait": "none"}),
@@ -248,6 +257,11 @@ impl Backend for GeckoBackend {
             // Render whatever loaded; a slow remote image shouldn't fail the job.
             let flag = loaded.clone();
             b.pump_until(move || flag.get(), self.opts.timeout)?;
+            trace(&format!(
+                "{} KB page loaded in {} ms",
+                html.len() / 1024,
+                started.elapsed().as_millis()
+            ));
             unframe(b, &context)?;
             let height = number(&b.send(
                 "script.evaluate",
@@ -255,6 +269,7 @@ impl Backend for GeckoBackend {
                        "awaitPromise": false}),
             )?)?;
 
+            let started = Instant::now();
             let data = match fmt {
                 RenderFormat::Pdf => {
                     let (width, height) = self.opts.page.centimetres();
@@ -288,6 +303,7 @@ impl Backend for GeckoBackend {
                     )?
                 }
             };
+            trace(&format!("rendered in {} ms", started.elapsed().as_millis()));
             decode(&data)
         })();
 
