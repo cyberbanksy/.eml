@@ -53,6 +53,18 @@ fn legoland_to_pdf() {
 }
 
 #[test]
+fn chrome_leaves_shadow_roots_and_frames_behind() {
+    let (d, p) = security_eml(INERT_MARKUP);
+    let out = d.path().join("inert.pdf");
+    let opts = ConvertOptions {
+        backend: BackendChoice::Chrome,
+        ..opts(Format::Pdf)
+    };
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_inert_markup_pdf(&out);
+}
+
+#[test]
 fn chrome_long_email_breaks_between_lines() {
     let (d, p) = long_eml();
     let out = d.path().join("long.pdf");

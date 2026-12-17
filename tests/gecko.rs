@@ -86,6 +86,17 @@ fn firefox_legoland_pdf() {
 }
 
 #[test]
+fn firefox_leaves_shadow_roots_and_frames_behind() {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
+        return;
+    };
+    let (d, p) = security_eml(INERT_MARKUP);
+    let out = d.path().join("inert.pdf");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_inert_markup_pdf(&out);
+}
+
+#[test]
 fn firefox_long_email_breaks_between_lines() {
     let Some((_one, opts)) = firefox(Format::Pdf) else {
         return;

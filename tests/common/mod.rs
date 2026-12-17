@@ -285,6 +285,29 @@ pub fn pdf_with_embedded(path: &Path, name: &str, bytes: &[u8]) {
 }
 
 /// A body that tries to paint a fake From line over doteml's header.
+/// Markup the Chrome and Firefox renderers must not carry out of the body frame: a
+/// cloneable declarative shadow root holding text and a frame of its own. Also a
+/// `noscript` fallback, which must still show (it did in the frame).
+pub const INERT_MARKUP: &str = r#"<p>VISIBLE-TEXT</p>
+<div><template shadowrootmode="open" shadowrootclonable><p>SHADOW-TEXT</p>
+<iframe srcdoc="<p>FRAMED-TEXT</p>"></iframe></template></div>
+<noscript><p>FALLBACK-TEXT</p></noscript>"#;
+
+/// Asserts what a PDF of [`INERT_MARKUP`] shows.
+pub fn assert_inert_markup_pdf(path: &Path) {
+    let text = pdf_text(path);
+    assert!(text.contains("VISIBLE-TEXT"), "body missing: {text:?}");
+    assert!(text.contains("FALLBACK-TEXT"), "noscript hidden: {text:?}");
+    assert!(
+        !text.contains("SHADOW-TEXT"),
+        "shadow root copied: {text:?}"
+    );
+    assert!(
+        !text.contains("FRAMED-TEXT"),
+        "nested frame copied: {text:?}"
+    );
+}
+
 /// Rules a message can only write once its body is in a shadow tree (Chrome and
 /// Firefox): `:host` with `!important`, which beats the page's own `!important`,
 /// pinning the body's box to the top of the page over the header. Only doteml's
