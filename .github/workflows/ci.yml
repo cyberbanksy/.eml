@@ -54,12 +54,19 @@ jobs:
       - if: runner.os == 'macOS'
         # TEMPORARY macOS print-time experiment; removed before merge.
         run: |
-          for v in base noframe decode nocontain base; do
-            s=$(date +%s); DOTEML_EXPERIMENT=$v DOTEML_DEBUG=1 target/debug/doteml --backend chrome -o "$RUNNER_TEMP/l.pdf" tests/fixtures/legoland.eml 2>&1 | grep -E "loaded in|decoded|rendered in|rror" | cut -c1-200
-            echo "EXP $v: $(( $(date +%s) - s )) s"
+          sysctl -n hw.ncpu hw.memsize
+          target/debug/doteml --backend chrome --format html -o "$RUNNER_TEMP/l.html" tests/fixtures/legoland.eml
+          for w in 1 2; do target/debug/doteml --backend chrome -o "$RUNNER_TEMP/w.pdf" tests/fixtures/legoland.eml; done
+          for v in noframe base nocontain noframe base nocontain; do
+            s=$(date +%s)
+            for i in 1 2 3 4 5 6; do
+              f=pdf; [ $((i % 2)) = 0 ] && f=png
+              ( DOTEML_EXPERIMENT=$v DOTEML_DEBUG=1 /usr/bin/time -p target/debug/doteml --backend chrome --format $f -o "$RUNNER_TEMP/p$i.$f" tests/fixtures/legoland.eml > "$RUNNER_TEMP/log$i" 2>&1 ) &
+            done
+            wait
+            echo "ROUND $v: wall $(( $(date +%s) - s )) s; $(cat "$RUNNER_TEMP"/log? | grep -E 'loaded in|rendered in|^user|^sys|rror' | sed -E 's/\[chrome\] //' | tr '\n' ' ')"
           done
-          s=$(date +%s); DOTEML_DEBUG=1 target/debug/doteml --backend chrome --no-remote-images -o "$RUNNER_TEMP/l.pdf" tests/fixtures/legoland.eml 2>&1 | grep -E "loaded in|rendered in|rror" | cut -c1-200
-          echo "EXP noimages: $(( $(date +%s) - s )) s"
+          ls -l "$RUNNER_TEMP"/p1.pdf "$RUNNER_TEMP"/w.pdf
       - run: cargo test --locked -- --nocapture
         env:
           DOTEML_DEBUG: "1"
