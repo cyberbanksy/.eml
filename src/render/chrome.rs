@@ -7,8 +7,8 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{
-    Backend, BackendInfo, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions, check_image_height,
-    check_version, file_url,
+    Backend, BackendInfo, CAPTURE_TIMEOUT, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions,
+    check_image_height, check_version, file_url,
 };
 use crate::browser::find_browser;
 use crate::cdp::Browser;
@@ -55,6 +55,7 @@ fn trace(stage: &str) {
 /// again from their `data:` URLs, up to [`IMAGE_RELOAD_WAIT`]. If the move fails the
 /// frame stays.
 fn unframe(b: &mut Browser, s: Option<&str>) -> Result<()> {
+    let start = Instant::now();
     let state = b.send(
         "Runtime.evaluate",
         json!({"expression": UNFRAME_SCRIPT, "returnByValue": true}),
@@ -64,6 +65,7 @@ fn unframe(b: &mut Browser, s: Option<&str>) -> Result<()> {
         trace(&format!("body stays in its frame: {state}"));
         return Ok(());
     }
+    let copied = start.elapsed();
     let deadline = Instant::now() + IMAGE_RELOAD_WAIT;
     loop {
         let pending = b.send(
@@ -72,7 +74,14 @@ fn unframe(b: &mut Browser, s: Option<&str>) -> Result<()> {
             s,
         )?;
         let left = deadline.saturating_duration_since(Instant::now());
-        if pending["result"]["value"].as_u64().unwrap_or(0) == 0 || left.is_zero() {
+        let pending = pending["result"]["value"].as_u64().unwrap_or(0);
+        if pending == 0 || left.is_zero() {
+            trace(&format!(
+                "body copied out of its frame in {} ms, then {} ms for images and fonts \
+                 ({pending} still loading)",
+                copied.as_millis(),
+                (start.elapsed() - copied).as_millis()
+            ));
             return Ok(());
         }
         b.pump_until(|| false, left.min(Duration::from_millis(50)))?;
@@ -169,10 +178,16 @@ impl Backend for ChromeBackend {
                 json!({"width": 800, "height": 600, "deviceScaleFactor": 1, "mobile": false}),
                 s,
             )?;
+            let started = Instant::now();
             b.send("Page.navigate", json!({"url": doc_url}), s)?;
             // Render whatever loaded; a slow remote image shouldn't fail the job.
             let flag = loaded.clone();
             b.pump_until(move || flag.get(), self.opts.timeout)?;
+            trace(&format!(
+                "{} KB page loaded in {} ms",
+                html.len() / 1024,
+                started.elapsed().as_millis()
+            ));
             // Page scripts are off, but DevTools can still evaluate.
             unframe(b, s)?;
             b.send(
@@ -181,17 +196,19 @@ impl Backend for ChromeBackend {
                 s,
             )?;
 
+            let started = Instant::now();
             let data = match fmt {
                 RenderFormat::Pdf => {
                     let (paper_width, paper_height) = self.opts.page.inches();
                     let m = PDF_MARGIN_INCHES;
-                    b.send(
+                    b.send_within(
                         "Page.printToPDF",
                         json!({"printBackground": true,
                                "paperWidth": paper_width, "paperHeight": paper_height,
                                "landscape": self.opts.page.landscape(),
                                "marginTop": m, "marginBottom": m, "marginLeft": m, "marginRight": m}),
                         s,
+                        CAPTURE_TIMEOUT,
                     )?
                 }
                 RenderFormat::Png | RenderFormat::Jpg => {
@@ -213,15 +230,21 @@ impl Backend for ChromeBackend {
                         params["quality"] = json!(quality);
                     }
                     // Chrome occasionally has no frame ready on a busy machine; retry once.
-                    match b.send("Page.captureScreenshot", params.clone(), s) {
+                    match b.send_within(
+                        "Page.captureScreenshot",
+                        params.clone(),
+                        s,
+                        CAPTURE_TIMEOUT,
+                    ) {
                         Err(Error::Cdp(msg)) if msg.contains("Unable to capture screenshot") => {
                             b.pump_until(|| false, Duration::from_millis(500))?;
-                            b.send("Page.captureScreenshot", params, s)?
+                            b.send_within("Page.captureScreenshot", params, s, CAPTURE_TIMEOUT)?
                         }
                         other => other?,
                     }
                 }
             };
+            trace(&format!("rendered in {} ms", started.elapsed().as_millis()));
             // Chrome answers an image it cannot encode with empty data, not an error.
             let encoded = data["data"].as_str().unwrap_or_default();
             if encoded.is_empty() {

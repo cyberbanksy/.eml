@@ -18,6 +18,12 @@ mod webkit;
 /// decoding time only.
 pub(crate) const IMAGE_RELOAD_WAIT: Duration = Duration::from_secs(5);
 
+/// How long a backend waits for the browser to print the PDF or capture the image.
+/// This step grows with the message (a long email with many large images), and on a
+/// busy or slow machine it can take far longer than any other command, so it gets its
+/// own limit instead of the browser's 30 or 60 seconds per command.
+pub(crate) const CAPTURE_TIMEOUT: Duration = Duration::from_secs(120);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, clap::ValueEnum)]
 pub enum BackendChoice {
     /// WebKit on macOS, Chrome/Edge elsewhere; Firefox when neither is available

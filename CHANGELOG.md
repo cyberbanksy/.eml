@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Chrome and Firefox PDFs start the message body on page 1, under the header, and break pages between lines of text. The body used to sit in a frame, which a browser does not split across pages: it moved the whole body to page 2, leaving page 1 with only the header, and cut it into page-tall slices that went through a line of text at some page breaks. Those two browsers now copy the body out of the frame before rendering, into a box that keeps the message's styles and drawing away from the header. WebKit, which writes one tall page, and HTML output keep the frame.
+- A long email with many images no longer fails with "Timed out waiting for Page.printToPDF" (or the Firefox or WebKit equivalent) on a busy or slow computer. Printing the PDF or capturing the image could take longer than the backend allowed for it (15 to 60 seconds, depending on the backend). That step now has two minutes in every backend. `DOTEML_DEBUG=1` also shows how long each step of a Chrome or Firefox render took.
 
 ### Changed
 

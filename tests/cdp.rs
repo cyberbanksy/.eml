@@ -106,3 +106,38 @@ fn installed_browser_is_driven_over_a_private_pipe() {
         assert_eq!(transport, "pipe", "{product}");
     }
 }
+
+/// A command's own time limit applies instead of the browser's, and a reply that
+/// arrives after its command gave up does not confuse the next command.
+#[cfg(any(unix, windows))]
+#[test]
+fn send_within_keeps_its_own_time_limit() {
+    let Ok(exe) = doteml::browser::find_browser() else {
+        eprintln!("no Chrome-family browser found; skipping");
+        return;
+    };
+    let mut browser = doteml::cdp::Browser::launch(&exe, Duration::from_secs(60)).unwrap();
+    let err = browser
+        .send_within(
+            "Browser.getVersion",
+            serde_json::json!({}),
+            None,
+            Duration::ZERO,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Timed out waiting for Browser.getVersion"),
+        "{err}"
+    );
+    let version = browser
+        .send_within(
+            "Browser.getVersion",
+            serde_json::json!({}),
+            None,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    assert!(version["product"].is_string(), "{version}");
+    browser.close();
+}
