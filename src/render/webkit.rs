@@ -24,7 +24,9 @@ use objc2_web_kit::{
     WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
-use super::{Backend, BackendInfo, RenderFormat, RenderOptions, check_image_height};
+use super::{
+    Backend, BackendInfo, CAPTURE_TIMEOUT, RenderFormat, RenderOptions, check_image_height,
+};
 
 /// WebKit's paginated print path (`NSPrintOperation`) blocks forever in a CLI,
 /// so a PDF stays one page as tall as the email.
@@ -37,7 +39,6 @@ use crate::page::PdfPage;
 
 const WIDTH: f64 = 800.0;
 const INITIAL_HEIGHT: f64 = 600.0;
-const PDF_TIMEOUT: Duration = Duration::from_secs(30);
 /// Far off-screen so the (transparent) host window is never seen.
 const WINDOW_ORIGIN: NSPoint = NSPoint {
     x: -20000.0,
@@ -403,7 +404,7 @@ impl WebKitBackend {
                 .takeSnapshotWithConfiguration_completionHandler(Some(&cfg), &block)
         };
         trace("snapshot: requested");
-        if !pump_until(|| out.borrow().is_some(), self.opts.timeout) {
+        if !pump_until(|| out.borrow().is_some(), CAPTURE_TIMEOUT) {
             return Err(backend_err("WebKit snapshot timed out"));
         }
         let image = out.borrow_mut().take().unwrap().map_err(backend_err)?;
@@ -430,7 +431,7 @@ impl WebKitBackend {
                 .createPDFWithConfiguration_completionHandler(Some(&cfg), &block)
         };
         trace("createPDF: requested");
-        if !pump_until(|| out.borrow().is_some(), PDF_TIMEOUT) {
+        if !pump_until(|| out.borrow().is_some(), CAPTURE_TIMEOUT) {
             return Err(backend_err("WebKit PDF export timed out"));
         }
         out.borrow_mut().take().unwrap().map_err(backend_err)

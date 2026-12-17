@@ -9,8 +9,8 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{
-    Backend, BackendInfo, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions, check_image_height,
-    file_url,
+    Backend, BackendInfo, CAPTURE_TIMEOUT, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions,
+    check_image_height, file_url,
 };
 use crate::bidi::{Firefox, parse_major};
 use crate::browser::{FIREFOX_DOWNLOAD_URL, FIREFOX_MIN_VERSION, find_firefox};
@@ -274,12 +274,13 @@ impl Backend for GeckoBackend {
                 RenderFormat::Pdf => {
                     let (width, height) = self.opts.page.centimetres();
                     let m = PDF_MARGIN_CM;
-                    b.send(
+                    b.send_within(
                         "browsingContext.print",
                         json!({"context": context, "background": true, "shrinkToFit": true,
                                "orientation": self.opts.page.gecko_orientation(),
                                "page": {"width": width, "height": height},
                                "margin": {"top": m, "bottom": m, "left": m, "right": m}}),
+                        CAPTURE_TIMEOUT,
                     )?
                 }
                 RenderFormat::Png | RenderFormat::Jpg => {
@@ -296,10 +297,11 @@ impl Backend for GeckoBackend {
                     } else {
                         json!({"type": "image/jpeg", "quality": f64::from(quality) / 100.0})
                     };
-                    b.send(
+                    b.send_within(
                         "browsingContext.captureScreenshot",
                         json!({"context": context, "origin": "document", "format": format,
                                "clip": {"type": "box", "x": 0, "y": 0, "width": w, "height": h}}),
+                        CAPTURE_TIMEOUT,
                     )?
                 }
             };

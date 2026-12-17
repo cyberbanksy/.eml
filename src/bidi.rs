@@ -233,8 +233,13 @@ impl Firefox {
 
     /// Send a command and wait for its result.
     pub fn send(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.send_within(method, params, self.timeout)
+    }
+
+    /// [`Firefox::send`], waiting up to `timeout` for the result.
+    pub fn send_within(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let id = self.write(method, params)?;
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {

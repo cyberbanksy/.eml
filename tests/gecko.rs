@@ -281,3 +281,31 @@ fn firefox_override_missing_errors() {
     let err = doteml::browser::find_firefox_in(None, &[]).unwrap_err();
     assert!(err.to_string().contains("mozilla.org/firefox"));
 }
+
+/// A command's own time limit applies instead of Firefox's, and a reply that arrives
+/// after its command gave up does not confuse the next command.
+#[test]
+fn firefox_send_within_keeps_its_own_time_limit() {
+    let Some((_one, _)) = firefox(Format::Pdf) else {
+        return;
+    };
+    let exe = find_firefox().unwrap();
+    let mut ff = doteml::bidi::Firefox::launch(&exe, Duration::from_secs(60)).unwrap();
+    let err = ff
+        .send_within("session.status", serde_json::json!({}), Duration::ZERO)
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Timed out waiting for session.status"),
+        "{err}"
+    );
+    let status = ff
+        .send_within(
+            "session.status",
+            serde_json::json!({}),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    assert!(status["ready"].is_boolean(), "{status}");
+    ff.close();
+}

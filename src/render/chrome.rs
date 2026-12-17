@@ -7,8 +7,8 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{
-    Backend, BackendInfo, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions, check_image_height,
-    check_version, file_url,
+    Backend, BackendInfo, CAPTURE_TIMEOUT, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions,
+    check_image_height, check_version, file_url,
 };
 use crate::browser::find_browser;
 use crate::cdp::Browser;
@@ -189,35 +189,7 @@ impl Backend for ChromeBackend {
                 started.elapsed().as_millis()
             ));
             // Page scripts are off, but DevTools can still evaluate.
-            // TEMPORARY macOS print-time experiment; removed before merge.
-            let exp = std::env::var("DOTEML_EXPERIMENT").unwrap_or_default();
-            if exp != "noframe" {
-                unframe(b, s)?;
-            }
-            if exp == "decode" {
-                let t = Instant::now();
-                let r = b.send(
-                    "Runtime.evaluate",
-                    json!({"expression": "(function(){var o=document.getElementById('doteml-msg');\
-var r=o&&o.firstChild&&o.firstChild.shadowRoot;if(!r)return Promise.resolve(-1);\
-return Promise.all(Array.from(r.querySelectorAll('img')).map(function(i){\
-return i.decode().catch(function(){})})).then(function(a){return a.length})})()",
-                           "awaitPromise": true, "returnByValue": true}),
-                    s,
-                )?;
-                trace(&format!(
-                    "decoded {} images in {} ms",
-                    r["result"]["value"],
-                    t.elapsed().as_millis()
-                ));
-            }
-            if exp == "nocontain" {
-                b.send(
-                    "Runtime.evaluate",
-                    json!({"expression": "document.getElementById('doteml-msg').style.contain='none'"}),
-                    s,
-                )?;
-            }
+            unframe(b, s)?;
             b.send(
                 "Runtime.evaluate",
                 json!({"expression": RESIZE_SCRIPT, "returnByValue": true}),
@@ -229,13 +201,14 @@ return i.decode().catch(function(){})})).then(function(a){return a.length})})()"
                 RenderFormat::Pdf => {
                     let (paper_width, paper_height) = self.opts.page.inches();
                     let m = PDF_MARGIN_INCHES;
-                    b.send(
+                    b.send_within(
                         "Page.printToPDF",
                         json!({"printBackground": true,
                                "paperWidth": paper_width, "paperHeight": paper_height,
                                "landscape": self.opts.page.landscape(),
                                "marginTop": m, "marginBottom": m, "marginLeft": m, "marginRight": m}),
                         s,
+                        CAPTURE_TIMEOUT,
                     )?
                 }
                 RenderFormat::Png | RenderFormat::Jpg => {
@@ -257,10 +230,15 @@ return i.decode().catch(function(){})})).then(function(a){return a.length})})()"
                         params["quality"] = json!(quality);
                     }
                     // Chrome occasionally has no frame ready on a busy machine; retry once.
-                    match b.send("Page.captureScreenshot", params.clone(), s) {
+                    match b.send_within(
+                        "Page.captureScreenshot",
+                        params.clone(),
+                        s,
+                        CAPTURE_TIMEOUT,
+                    ) {
                         Err(Error::Cdp(msg)) if msg.contains("Unable to capture screenshot") => {
                             b.pump_until(|| false, Duration::from_millis(500))?;
-                            b.send("Page.captureScreenshot", params, s)?
+                            b.send_within("Page.captureScreenshot", params, s, CAPTURE_TIMEOUT)?
                         }
                         other => other?,
                     }

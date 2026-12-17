@@ -682,6 +682,17 @@ impl Browser {
     }
 
     pub fn send(&mut self, method: &str, params: Value, session: Option<&str>) -> Result<Value> {
+        self.send_within(method, params, session, self.timeout)
+    }
+
+    /// [`Browser::send`], waiting up to `timeout` for the reply.
+    pub fn send_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Value> {
         self.next_id += 1;
         let id = self.next_id;
         let mut message = json!({"id": id, "method": method, "params": params});
@@ -689,7 +700,7 @@ impl Browser {
             message["sessionId"] = json!(s);
         }
         self.write(message)?;
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
