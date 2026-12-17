@@ -1,19 +1,20 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{
-    Backend, BackendInfo, RenderFormat, RenderOptions, check_image_height, check_version, file_url,
+    Backend, BackendInfo, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions, check_image_height,
+    check_version, file_url,
 };
 use crate::browser::find_browser;
 use crate::cdp::Browser;
 use crate::error::{Error, Result};
 use crate::fsutil::{private_tempdir, write_output, write_private};
-use crate::html::RESIZE_SCRIPT;
+use crate::html::{PENDING_SCRIPT, RESIZE_SCRIPT, UNFRAME_SCRIPT};
 use crate::page::PDF_MARGIN_INCHES;
 
 const REMOTE_TYPES: [&str; 3] = ["Image", "Stylesheet", "Font"];
@@ -39,6 +40,42 @@ impl ChromeBackend {
             executable: exe.display().to_string(),
             product,
         })
+    }
+}
+
+/// Render-stage tracing (`DOTEML_DEBUG=1`).
+fn trace(stage: &str) {
+    if std::env::var_os("DOTEML_DEBUG").is_some() {
+        eprintln!("[chrome] {stage}");
+    }
+}
+
+/// Move the message body out of its frame so it breaks between lines across PDF
+/// pages (see [`UNFRAME_SCRIPT`]), then give its images and web fonts, which load
+/// again from their `data:` URLs, up to [`IMAGE_RELOAD_WAIT`]. If the move fails the
+/// frame stays.
+fn unframe(b: &mut Browser, s: Option<&str>) -> Result<()> {
+    let state = b.send(
+        "Runtime.evaluate",
+        json!({"expression": UNFRAME_SCRIPT, "returnByValue": true}),
+        s,
+    )?;
+    if state["result"]["value"].as_str() != Some("ok") {
+        trace(&format!("body stays in its frame: {state}"));
+        return Ok(());
+    }
+    let deadline = Instant::now() + IMAGE_RELOAD_WAIT;
+    loop {
+        let pending = b.send(
+            "Runtime.evaluate",
+            json!({"expression": PENDING_SCRIPT, "returnByValue": true}),
+            s,
+        )?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        if pending["result"]["value"].as_u64().unwrap_or(0) == 0 || left.is_zero() {
+            return Ok(());
+        }
+        b.pump_until(|| false, left.min(Duration::from_millis(50)))?;
     }
 }
 
@@ -136,7 +173,8 @@ impl Backend for ChromeBackend {
             // Render whatever loaded; a slow remote image shouldn't fail the job.
             let flag = loaded.clone();
             b.pump_until(move || flag.get(), self.opts.timeout)?;
-            // Page scripts are off, but DevTools can still evaluate: fit the body frame.
+            // Page scripts are off, but DevTools can still evaluate.
+            unframe(b, s)?;
             b.send(
                 "Runtime.evaluate",
                 json!({"expression": RESIZE_SCRIPT, "returnByValue": true}),

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Chrome and Firefox PDFs start the message body on page 1, under the header, and break pages between lines of text. The body used to sit in a frame, which a browser does not split across pages: it moved the whole body to page 2, leaving page 1 with only the header, and cut it into page-tall slices that went through a line of text at some page breaks. Those two browsers now copy the body out of the frame before rendering, into a box that keeps the message's styles and drawing away from the header. WebKit, which writes one tall page, and HTML output keep the frame.
+
+### Changed
+
+- The header block uses the system interface font (`system-ui`, then `sans-serif`) instead of naming Apple, Segoe UI and Roboto fonts. On macOS and Windows that is the same font as before. On Linux the header follows the desktop's interface font.
+
 ## 0.2.9 - 2026-12-07
 
 ### Security

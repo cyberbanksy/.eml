@@ -175,6 +175,15 @@ fn body_cannot_overpaint_header() {
 }
 
 #[test]
+fn host_rules_cannot_lift_the_body_over_the_header() {
+    let opts = ConvertOptions {
+        format: Format::Png,
+        ..Default::default()
+    };
+    assert_header_untouched(&opts, HOST_ATTACK, 150);
+}
+
+#[test]
 fn oversized_eml_refused() {
     let d = tempfile::tempdir().unwrap();
     let big = d.path().join("big.eml");

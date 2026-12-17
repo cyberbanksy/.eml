@@ -3,17 +3,20 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{Value, json};
 
-use super::{Backend, BackendInfo, RenderFormat, RenderOptions, check_image_height, file_url};
+use super::{
+    Backend, BackendInfo, IMAGE_RELOAD_WAIT, RenderFormat, RenderOptions, check_image_height,
+    file_url,
+};
 use crate::bidi::{Firefox, parse_major};
 use crate::browser::{FIREFOX_DOWNLOAD_URL, FIREFOX_MIN_VERSION, find_firefox};
 use crate::error::{Error, Result};
 use crate::fsutil::{private_tempdir, write_output, write_private};
-use crate::html::RESIZE_SCRIPT;
+use crate::html::{PENDING_SCRIPT, RESIZE_SCRIPT, UNFRAME_SCRIPT};
 use crate::page::PDF_MARGIN_CM;
 
 /// Remote request destinations [`RenderOptions::allow_remote`] permits (Fetch
@@ -126,6 +129,34 @@ fn number(result: &Value) -> Result<f64> {
         .ok_or_else(|| Error::Backend("Firefox: page size unavailable".into()))
 }
 
+/// Move the message body out of its frame so it breaks between lines across PDF
+/// pages (see [`UNFRAME_SCRIPT`]), then give its images and web fonts, which load
+/// again from their `data:` URLs, up to [`IMAGE_RELOAD_WAIT`]. If the move fails the
+/// frame stays.
+fn unframe(b: &mut Firefox, context: &str) -> Result<()> {
+    let evaluate = |b: &mut Firefox, expression: &str| {
+        b.send(
+            "script.evaluate",
+            json!({"expression": expression, "target": {"context": context},
+                   "awaitPromise": false}),
+        )
+    };
+    let state = evaluate(b, UNFRAME_SCRIPT)?;
+    if state["result"]["value"].as_str() != Some("ok") {
+        trace(&format!("body stays in its frame: {state}"));
+        return Ok(());
+    }
+    let deadline = Instant::now() + IMAGE_RELOAD_WAIT;
+    loop {
+        let pending = number(&evaluate(b, PENDING_SCRIPT)?).unwrap_or(0.0);
+        let left = deadline.saturating_duration_since(Instant::now());
+        if pending == 0.0 || left.is_zero() {
+            return Ok(());
+        }
+        b.pump_until(|| false, left.min(Duration::from_millis(50)))?;
+    }
+}
+
 impl Backend for GeckoBackend {
     fn info(&self) -> BackendInfo {
         BackendInfo {
@@ -217,6 +248,7 @@ impl Backend for GeckoBackend {
             // Render whatever loaded; a slow remote image shouldn't fail the job.
             let flag = loaded.clone();
             b.pump_until(move || flag.get(), self.opts.timeout)?;
+            unframe(b, &context)?;
             let height = number(&b.send(
                 "script.evaluate",
                 json!({"expression": RESIZE_SCRIPT, "target": {"context": context},
