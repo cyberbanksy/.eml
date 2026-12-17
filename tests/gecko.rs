@@ -86,6 +86,28 @@ fn firefox_legoland_pdf() {
 }
 
 #[test]
+fn firefox_leaves_shadow_roots_and_frames_behind() {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
+        return;
+    };
+    let (d, p) = security_eml(INERT_MARKUP);
+    let out = d.path().join("inert.pdf");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_inert_markup_pdf(&out);
+}
+
+#[test]
+fn firefox_long_email_breaks_between_lines() {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
+        return;
+    };
+    let (d, p) = long_eml();
+    let out = d.path().join("long.pdf");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_long_eml_pdf(&out);
+}
+
+#[test]
 fn firefox_a4_landscape_page() {
     let Some((_one, mut opts)) = firefox(Format::Pdf) else {
         return;
@@ -211,6 +233,14 @@ fn firefox_body_cannot_overpaint_header() {
     );
     assert!(!has_red(&pb, 0, header_rows as u32));
     assert!(has_red(&pb, header_rows as u32, pb.1));
+}
+
+#[test]
+fn firefox_host_rules_cannot_lift_the_body_over_the_header() {
+    let Some((_one, opts)) = firefox(Format::Png) else {
+        return;
+    };
+    assert_header_untouched(&opts, HOST_ATTACK, 150);
 }
 
 #[test]

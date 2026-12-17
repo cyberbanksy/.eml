@@ -13,6 +13,11 @@ mod gecko;
 #[cfg(target_os = "macos")]
 mod webkit;
 
+/// How long the Chrome and Firefox backends wait for the body's images and web fonts
+/// to load again after the body leaves its frame. They are `data:` URLs, so this is
+/// decoding time only.
+pub(crate) const IMAGE_RELOAD_WAIT: Duration = Duration::from_secs(5);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, clap::ValueEnum)]
 pub enum BackendChoice {
     /// WebKit on macOS, Chrome/Edge elsewhere; Firefox when neither is available

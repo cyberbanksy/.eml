@@ -107,7 +107,7 @@ This catches corruption and a naive edit. It is not a signature, and it does not
 
 ## Privacy and security
 
-- JavaScript in the message does not run. The body sits in a sandboxed frame below the header block.
+- JavaScript in the message does not run. The body is kept apart from the header block and cannot draw over it.
 - Real pictures are fetched by doteml, with no cookies and no Referer, and placed in the page.
 - Tracking pixels are dropped, and the header says how many, for example "Blocked 3 tracking pixels".
 - `--no-remote-images` contacts nothing. `--allow-trackers` loads the pixels too.

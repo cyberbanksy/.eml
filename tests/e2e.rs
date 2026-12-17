@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use doteml::{ConvertOptions, Error, Format, convert};
+use doteml::{BackendChoice, ConvertOptions, Error, Format, convert};
 
 fn opts(format: Format) -> ConvertOptions {
     ConvertOptions {
@@ -50,6 +50,30 @@ fn legoland_to_pdf() {
     convert(&legoland(), Some(&out), &opts(Format::Pdf), None).unwrap();
     assert!(std::fs::metadata(&out).unwrap().len() > 1000);
     assert_eq!(magic(&out, 5), b"%PDF-");
+}
+
+#[test]
+fn chrome_leaves_shadow_roots_and_frames_behind() {
+    let (d, p) = security_eml(INERT_MARKUP);
+    let out = d.path().join("inert.pdf");
+    let opts = ConvertOptions {
+        backend: BackendChoice::Chrome,
+        ..opts(Format::Pdf)
+    };
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_inert_markup_pdf(&out);
+}
+
+#[test]
+fn chrome_long_email_breaks_between_lines() {
+    let (d, p) = long_eml();
+    let out = d.path().join("long.pdf");
+    let opts = ConvertOptions {
+        backend: BackendChoice::Chrome,
+        ..opts(Format::Pdf)
+    };
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_long_eml_pdf(&out);
 }
 
 #[test]

@@ -84,6 +84,46 @@ pub fn tall_eml() -> (TempDir, PathBuf) {
     )
 }
 
+/// A plain-text email of 240 numbered lines, long enough for four or five PDF pages.
+/// Each line holds a token `L001x` ... `L240x` with no spaces, so a test can count it.
+pub fn long_eml() -> (TempDir, PathBuf) {
+    let lines: String = (1..=240)
+        .map(|i| format!("L{i:03}x The quick brown fox jumps over the lazy dog.\n"))
+        .collect();
+    write_eml(
+        "long.eml",
+        &format!(
+            "From: sender@example.com\nTo: recipient@example.com\nSubject: Long\n\
+             Date: Mon, 1 Jan 2024 12:00:00 +0000\nMIME-Version: 1.0\n\
+             Content-Type: text/plain; charset=\"utf-8\"\n\n{lines}"
+        ),
+    )
+}
+
+/// Checks a PDF of [`long_eml`]: the body starts on page 1, under the header, and
+/// no line was cut at a page break. A browser that slices content across pages draws
+/// the cut line on both pages, so its token shows up twice in the text.
+pub fn assert_long_eml_pdf(path: &Path) {
+    let doc = lopdf::Document::load(path).unwrap();
+    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    assert!(
+        pages.len() > 1,
+        "expected several pages, got {}",
+        pages.len()
+    );
+    let first = doc.extract_text(&pages[..1]).unwrap_or_default();
+    assert!(
+        first.contains("L001x"),
+        "page 1 has no body text: {first:?}"
+    );
+    let all = doc.extract_text(&pages).unwrap_or_default();
+    for i in 1..=240 {
+        let token = format!("L{i:03}x");
+        let n = all.matches(&token).count();
+        assert_eq!(n, 1, "{token} appears {n} times (cut at a page break?)");
+    }
+}
+
 /// A security-test email with the given HTML body.
 pub fn security_eml(body: &str) -> (TempDir, PathBuf) {
     write_eml(
@@ -245,6 +285,59 @@ pub fn pdf_with_embedded(path: &Path, name: &str, bytes: &[u8]) {
 }
 
 /// A body that tries to paint a fake From line over doteml's header.
+/// Markup the Chrome and Firefox renderers must not carry out of the body frame: a
+/// cloneable declarative shadow root holding text and a frame of its own. Also a
+/// `noscript` fallback, which must still show (it did in the frame).
+pub const INERT_MARKUP: &str = r#"<p>VISIBLE-TEXT</p>
+<div><template shadowrootmode="open" shadowrootclonable><p>SHADOW-TEXT</p>
+<iframe srcdoc="<p>FRAMED-TEXT</p>"></iframe></template></div>
+<noscript><p>FALLBACK-TEXT</p></noscript>"#;
+
+/// Asserts what a PDF of [`INERT_MARKUP`] shows.
+pub fn assert_inert_markup_pdf(path: &Path) {
+    let text = pdf_text(path);
+    assert!(text.contains("VISIBLE-TEXT"), "body missing: {text:?}");
+    assert!(text.contains("FALLBACK-TEXT"), "noscript hidden: {text:?}");
+    assert!(
+        !text.contains("SHADOW-TEXT"),
+        "shadow root copied: {text:?}"
+    );
+    assert!(
+        !text.contains("FRAMED-TEXT"),
+        "nested frame copied: {text:?}"
+    );
+}
+
+/// Rules a message can only write once its body is in a shadow tree (Chrome and
+/// Firefox): `:host` with `!important`, which beats the page's own `!important`,
+/// pinning the body's box to the top of the page over the header. Only doteml's
+/// paint containment on the box around it keeps that below the header.
+pub const HOST_ATTACK: &str = r#"<style>:host{position:fixed!important;top:0!important;
+left:0!important;width:100%!important;height:600px!important;background:#ff0000!important;
+z-index:2147483647!important;contain:none!important;overflow:visible!important}</style>
+<div style="position:fixed;top:0;left:0;width:100%;height:600px;background:#ff0000">
+From attacker@evil.com (SPOOFED)</div><p>real body</p>"#;
+
+/// Asserts that rendering `attack` leaves the first `rows` pixel rows of a PNG (the
+/// header) identical to a harmless email's, with no red in them.
+pub fn assert_header_untouched(opts: &doteml::ConvertOptions, attack: &str, rows: usize) {
+    let (d1, benign) = security_eml("<p>real body</p>");
+    let (d2, bad) = security_eml(attack);
+    let a = d1.path().join("a.png");
+    let b = d2.path().join("b.png");
+    doteml::convert(&benign, Some(&a), opts, None).unwrap();
+    doteml::convert(&bad, Some(&b), opts, None).unwrap();
+    let (pa, pb) = (png_pixels(&a), png_pixels(&b));
+    assert_eq!(pa.0, pb.0);
+    let row_bytes = (pa.0 * 4) as usize;
+    assert_eq!(
+        &pa.2[..row_bytes * rows],
+        &pb.2[..row_bytes * rows],
+        "header pixels changed"
+    );
+    assert!(!has_red(&pb, 0, rows as u32), "red reached the header");
+}
+
 pub const OVERLAY_ATTACK: &str = r#"<style>#doteml-hdr{display:none}html,body{margin-top:-600px}</style>
 <div style="position:fixed;top:0;left:0;width:100%;height:600px;background:#ff0000;z-index:2147483647">
 From attacker@evil.com (SPOOFED)</div><p>real body</p>"#;
