@@ -324,7 +324,10 @@ pub fn assert_prefixed_tags_stay_inline(opts: &doteml::ConvertOptions) {
     };
     let (a, b) = (render(&prefixed), render(&plain));
     assert_eq!((a.0, a.1), (b.0, b.1), "image size changed");
-    assert!(a.2 == b.2, "pixels changed");
+    // Firefox on Windows smooths letter edges slightly differently from one run to the
+    // next, by up to 35 of 255 for the very same email. Text that moved differs by far more.
+    let max = a.2.iter().zip(&b.2).map(|(x, y)| x.abs_diff(*y)).max();
+    assert!(max < Some(64), "pixels changed by up to {max:?}");
 }
 
 /// Asserts that a blocked element cannot get out of the body frame under a prefix, in
