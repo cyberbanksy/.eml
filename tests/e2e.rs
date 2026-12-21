@@ -77,6 +77,36 @@ fn chrome_long_email_breaks_between_lines() {
 }
 
 #[test]
+fn chrome_prefixed_tags_stay_inline() {
+    let opts = ConvertOptions {
+        backend: BackendChoice::Chrome,
+        ..opts(Format::Png)
+    };
+    assert_prefixed_tags_stay_inline(&opts);
+}
+
+#[test]
+fn chrome_prefixed_elements_stay_inert() {
+    let opts = ConvertOptions {
+        backend: BackendChoice::Chrome,
+        ..opts(Format::Pdf)
+    };
+    assert_prefixed_elements_stay_inert(&opts);
+}
+
+#[test]
+fn chrome_odd_tag_names_still_break_between_lines() {
+    let opts = ConvertOptions {
+        backend: BackendChoice::Chrome,
+        ..opts(Format::Pdf)
+    };
+    let (d, p) = long_eml_with_odd_tags();
+    let out = d.path().join("odd.pdf");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_long_eml_pdf(&out);
+}
+
+#[test]
 fn default_output_path() {
     let (_d, p) = simple_eml();
     let out = convert(&p, None, &opts(Format::Pdf), None).unwrap().path;

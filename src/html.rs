@@ -70,6 +70,13 @@ return Math.ceil(Math.max(document.documentElement.scrollHeight,document.body?do
 /// Scripts, frames, plugins, templates, `meta`, `base` and `link` elements are left
 /// out, and so are `on…` attributes and the contents of any shadow root in the message
 /// (a cloned declarative shadow root would carry its own frames and scripts with it).
+///
+/// An element keeps the whole name the HTML parser gave it. `<o:p>` is an unknown
+/// element named `o:p`, not a `p` with a prefix, and `createElementNS` would split it at
+/// the colon: Outlook's `<o:p>` would become a paragraph, and `<x:iframe>` would get past
+/// the list above as a real frame. So HTML elements are made with `createElement`, which
+/// does not split. Any other name with a colon, and any name the browser refuses
+/// (`<https://…>` typed as text), becomes a plain unknown element, `doteml-tag`.
 /// `noscript` becomes a plain element, so its fallback still shows where scripts are on.
 ///
 /// The frame drew the message on its own canvas, so some of that is carried over: the
@@ -105,10 +112,13 @@ o.style.fontSize='medium';\
 .forEach(function(p){o.style[p]=bg[p]});\
 var h=o.appendChild(document.createElement('div')),r=h.attachShadow({mode:'open'}),\
 skip=/^(script|iframe|frame|frameset|object|embed|applet|portal|fencedframe|meta|base|link|template)$/i;\
+function el(ns,n){if(n==='noscript')return document.createElement('doteml-noscript');\
+try{if(ns===root.namespaceURI)return document.createElement(n);\
+if(n.indexOf(':')<0)return document.createElementNS(ns,n)}catch(x){}\
+return document.createElementNS(ns,'doteml-tag')}\
 function cp(c){if(c.nodeType===3)return document.createTextNode(c.data);\
 if(c.nodeType!==1||skip.test(c.localName))return null;\
-var e=c.localName==='noscript'?document.createElement('doteml-noscript'):\
-document.createElementNS(c.namespaceURI,c.prefix?c.prefix+':'+c.localName:c.localName);\
+var e=el(c.namespaceURI,c.localName);\
 for(var i=0;i<c.attributes.length;i++){var a=c.attributes[i];\
 if(!/^on/i.test(a.localName))try{e.setAttributeNS(a.namespaceURI,a.name,a.value)}catch(x){}}\
 for(var k=c.firstChild;k;k=k.nextSibling){var x=cp(k);if(x)e.appendChild(x)}\
