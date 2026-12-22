@@ -308,6 +308,64 @@ pub fn assert_inert_markup_pdf(path: &Path) {
     );
 }
 
+/// Asserts that prefixed tags, which Outlook writes in nearly every paragraph
+/// (`<o:p>`, `<st1:place>`), draw exactly like the unknown inline elements they are.
+/// Copied by their part after the colon they would become paragraphs.
+pub fn assert_prefixed_tags_stay_inline(opts: &doteml::ConvertOptions) {
+    let prefixed = "<p>Row one<o:p></o:p></p><p><o:p>&nbsp;</o:p></p>".repeat(8)
+        + "<p>Meet at <st1:place>Wichita</st1:place>, <x:div>then</x:div> leave</p>";
+    let plain = "<p>Row one<span></span></p><p><span>&nbsp;</span></p>".repeat(8)
+        + "<p>Meet at <span>Wichita</span>, <span>then</span> leave</p>";
+    let render = |body: &str| {
+        let (d, p) = security_eml(body);
+        let out = d.path().join("o.png");
+        doteml::convert(&p, Some(&out), opts, None).unwrap();
+        png_pixels(&out)
+    };
+    let (a, b) = (render(&prefixed), render(&plain));
+    assert_eq!((a.0, a.1), (b.0, b.1), "image size changed");
+    // Firefox on Windows smooths letter edges slightly differently from one run to the
+    // next, by up to 35 of 255 for the very same email. Text that moved differs by far more.
+    let max = a.2.iter().zip(&b.2).map(|(x, y)| x.abs_diff(*y)).max();
+    assert!(max < Some(64), "pixels changed by up to {max:?}");
+}
+
+/// Asserts that a blocked element cannot get out of the body frame under a prefix, in
+/// HTML or in SVG: no frame is drawn, and no `preconnect` hint reaches the network.
+pub fn assert_prefixed_elements_stay_inert(opts: &doteml::ConvertOptions) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let (d, p) = security_eml(&format!(
+        r#"<p>VISIBLE-TEXT</p>
+<x:link rel="preconnect" href="{url}"></x:link>
+<x:iframe srcdoc="<p>FRAMED-TEXT</p>" width="300" height="100"></x:iframe>
+<x:meta http-equiv="refresh" content="0;url=data:text/html,HIJACKED"></x:meta>
+<svg width="300" height="50"><x:text x="5" y="20">SVG-TEXT</x:text></svg>"#
+    ));
+    let out = d.path().join("o.pdf");
+    doteml::convert(&p, Some(&out), opts, None).unwrap();
+    let text = pdf_text(&out);
+    assert!(text.contains("VISIBLE-TEXT"), "body missing: {text:?}");
+    for bad in ["FRAMED-TEXT", "HIJACKED", "SVG-TEXT"] {
+        assert!(!text.contains(bad), "{bad} drawn: {text:?}");
+    }
+    // The system completes a connection before anyone accepts it, so one made during
+    // the render is waiting here.
+    assert!(listener.accept().is_err(), "the browser connected out");
+}
+
+/// [`long_eml`] as HTML, after addresses in angle brackets that nobody escaped. An
+/// HTML parser reads them as tags with names no script can pass to `createElementNS`.
+pub fn long_eml_with_odd_tags() -> (TempDir, PathBuf) {
+    let lines: String = (1..=240)
+        .map(|i| format!("L{i:03}x The quick brown fox jumps over the lazy dog.<br>\n"))
+        .collect();
+    security_eml(&format!(
+        "<p>See <https://example.com/x> or <bob@example.com> or <a\"b></p>\n{lines}"
+    ))
+}
+
 /// Rules a message can only write once its body is in a shadow tree (Chrome and
 /// Firefox): `:host` with `!important`, which beats the page's own `!important`,
 /// pinning the body's box to the top of the page over the header. Only doteml's

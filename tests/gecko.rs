@@ -108,6 +108,33 @@ fn firefox_long_email_breaks_between_lines() {
 }
 
 #[test]
+fn firefox_prefixed_tags_stay_inline() {
+    let Some((_one, opts)) = firefox(Format::Png) else {
+        return;
+    };
+    assert_prefixed_tags_stay_inline(&opts);
+}
+
+#[test]
+fn firefox_prefixed_elements_stay_inert() {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
+        return;
+    };
+    assert_prefixed_elements_stay_inert(&opts);
+}
+
+#[test]
+fn firefox_odd_tag_names_still_break_between_lines() {
+    let Some((_one, opts)) = firefox(Format::Pdf) else {
+        return;
+    };
+    let (d, p) = long_eml_with_odd_tags();
+    let out = d.path().join("odd.pdf");
+    convert(&p, Some(&out), &opts, None).unwrap();
+    assert_long_eml_pdf(&out);
+}
+
+#[test]
 fn firefox_a4_landscape_page() {
     let Some((_one, mut opts)) = firefox(Format::Pdf) else {
         return;
